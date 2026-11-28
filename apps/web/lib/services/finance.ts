@@ -204,3 +204,255 @@ export function fetchNumberSeries(token: string) {
 export function voidNumber(token: string, prefix: string, body: { number: string; reason: string }) {
   return apiFetch<unknown>(`/api/v1/number-series/${encodeURIComponent(prefix)}/voids`, { method: "POST", body, token });
 }
+
+// --- FINANCE-deep P2 tax (033/034/036/039/040/041/042) ------------------------
+
+export type TaxJurisdiction = {
+  id: string;
+  code: string;
+  name: string;
+  country: string;
+  roundingMethod: string;
+  requiredFacts: string[];
+  allowProvisionalEvidence: boolean;
+};
+
+export type TaxProfile = {
+  id: string;
+  jurisdictionCode: string;
+  name: string;
+  treatment: string;
+  taxCodeCode: string;
+  withholdingRatePct: number | null;
+};
+
+export type TaxEvidence = {
+  id: string;
+  kind: string;
+  jurisdictionCode: string;
+  counterpartyId: string;
+  reason: string;
+  evidenceRef: string;
+  validFrom: string;
+  validTo: string;
+};
+
+export type TaxCodeRow = {
+  id: string;
+  code: string;
+  jurisdiction: string;
+  ratePct: number;
+  basis: string;
+  recoverable: boolean;
+  effectiveFrom: string;
+  effectiveTo: string | null;
+  version: number;
+};
+
+export type TaxRulePublication = {
+  id: string;
+  code: string;
+  ratePct: number;
+  basis: string;
+  recoverable: boolean;
+  effectiveFrom: string;
+  effectiveTo: string | null;
+  reason: string | null;
+  status: string;
+  preparedBy: string;
+  approvedBy: string | null;
+  approvedAt: string | null;
+  publishedRevisionId: string | null;
+};
+
+export type ImpactPreview = {
+  code: string;
+  effectiveFrom: string;
+  count: number;
+  openDocuments: { journalId: string; memo: string; accountingDate: string; lines: { lineIndex: number; amount: number }[] }[];
+};
+
+export type TaxReturnMapping = {
+  id: string;
+  jurisdictionCode: string;
+  version: number;
+  boxes: { box: string; taxCodeCode: string; direction: string }[];
+};
+
+export type WorkpaperBox = {
+  box: string;
+  amount: number;
+  sources: { sourceId: string | null; journalId: string | null; amount: number }[];
+};
+
+export type TaxWorkpaperRow = {
+  id: string;
+  periodId: string;
+  mappingId: string;
+  mappingVersion: number;
+  jurisdictionCode: string;
+  boxes: WorkpaperBox[];
+  sourceCount: number;
+  total: number;
+  createdAt: string;
+};
+
+export type ReconFlag = { kind: string; sourceId: string; amount: number };
+
+export type TaxReconciliation = {
+  periodId: string;
+  workpaperId: string;
+  mappingId: string;
+  mappingVersion: number;
+  jurisdictionCode: string;
+  glTotal: number;
+  returnTotal: number;
+  unexplainedDifference: number;
+  flags: ReconFlag[];
+  checkedAt: string;
+};
+
+export type WithholdingLiability = {
+  id: string;
+  paymentRef: string;
+  jurisdictionCode: string;
+  counterpartyId: string;
+  basis: number;
+  ratePct: number;
+  withheld: number;
+  method: string;
+  certificateRef: string;
+  computedAt: string;
+};
+
+export type EinvoiceSubmissionRow = {
+  id: string;
+  invoiceId: string;
+  jurisdiction: string;
+  schemaVersion: string;
+  correlationId: string;
+  status: string;
+  errorsJson: string | null;
+  submittedAt: string;
+};
+
+export type EinvoiceBoard = {
+  counts: Record<string, number>;
+  submissions: EinvoiceSubmissionRow[];
+};
+
+export type TaxAuditExport = {
+  schema: string;
+  schemaVersion: string;
+  period: { id: string; name: string; startDate: string; endDate: string };
+  validation: string;
+  recordCounts: { taxCodeRevisions: number; postedJournals: number; taxComponents: number; einvoiceSubmissions: number };
+  totals: { outputVat: number; inputVat: number; taxComponents: number };
+  lineage: string[];
+};
+
+export function fetchTaxCodes(token: string) {
+  return apiFetch<TaxCodeRow[]>("/api/v1/tax-codes", { token });
+}
+
+export function createTaxCode(
+  token: string,
+  body: { code: string; ratePct: number; basis: string; recoverable: boolean; effectiveFrom: string; effectiveTo?: string; reason?: string },
+) {
+  return apiFetch<TaxCodeRow>("/api/v1/tax-codes", { method: "POST", body, token });
+}
+
+export function fetchTaxJurisdictions(token: string) {
+  return apiFetch<TaxJurisdiction[]>("/api/v1/tax-jurisdictions", { token });
+}
+
+export function createTaxJurisdiction(
+  token: string,
+  body: { code: string; name: string; country: string; roundingMethod?: string; requiredFacts?: string[]; allowProvisionalEvidence?: boolean },
+) {
+  return apiFetch<TaxJurisdiction>("/api/v1/tax-jurisdictions", { method: "POST", body, token });
+}
+
+export function fetchTaxProfiles(token: string) {
+  return apiFetch<TaxProfile[]>("/api/v1/tax-profiles", { token });
+}
+
+export function createTaxProfile(
+  token: string,
+  body: { jurisdictionCode: string; name: string; treatment: string; taxCodeCode: string; withholdingRatePct?: number },
+) {
+  return apiFetch<TaxProfile>("/api/v1/tax-profiles", { method: "POST", body, token });
+}
+
+export function fetchTaxPublications(token: string, taxCodeId: string) {
+  return apiFetch<TaxRulePublication[]>(`/api/v1/tax-codes/${encodeURIComponent(taxCodeId)}/publications`, { token });
+}
+
+export function draftTaxPublication(
+  token: string,
+  taxCodeId: string,
+  body: { ratePct: number; basis: string; recoverable: boolean; effectiveFrom: string; effectiveTo?: string; reason?: string },
+) {
+  return apiFetch<TaxRulePublication>(`/api/v1/tax-codes/${encodeURIComponent(taxCodeId)}/publications`, {
+    method: "POST",
+    body,
+    token,
+  });
+}
+
+export function approveTaxPublication(token: string, taxCodeId: string, publicationId: string) {
+  return apiFetch<unknown>(
+    `/api/v1/tax-codes/${encodeURIComponent(taxCodeId)}/publications/${encodeURIComponent(publicationId)}/approvals`,
+    { method: "POST", body: {}, token },
+  );
+}
+
+export function fetchTaxImpactPreview(token: string, taxCodeId: string, effectiveFrom: string) {
+  return apiFetch<ImpactPreview>(
+    `/api/v1/tax-codes/${encodeURIComponent(taxCodeId)}/impact-preview?effectiveFrom=${encodeURIComponent(effectiveFrom)}`,
+    { token },
+  );
+}
+
+export function fetchTaxMappings(token: string, jurisdictionCode?: string) {
+  const qs = jurisdictionCode ? `?jurisdictionCode=${encodeURIComponent(jurisdictionCode)}` : "";
+  return apiFetch<TaxReturnMapping[]>(`/api/v1/tax-return-mappings${qs}`, { token });
+}
+
+export function createTaxReturnMapping(
+  token: string,
+  body: { jurisdictionCode: string; boxes: { box: string; taxCodeCode: string; direction: string }[] },
+) {
+  return apiFetch<TaxReturnMapping>("/api/v1/tax-return-mappings", { method: "POST", body, token });
+}
+
+export function fetchTaxWorkpapers(token: string, periodId: string) {
+  return apiFetch<TaxWorkpaperRow[]>(`/api/v1/tax-returns/${encodeURIComponent(periodId)}/workpapers`, { token });
+}
+
+export function createTaxWorkpaper(token: string, periodId: string, body: { mappingId: string }) {
+  return apiFetch<TaxWorkpaperRow>(`/api/v1/tax-returns/${encodeURIComponent(periodId)}/workpapers`, {
+    method: "POST",
+    body,
+    token,
+  });
+}
+
+export function fetchTaxReconciliation(token: string, periodId: string) {
+  return apiFetch<TaxReconciliation>(`/api/v1/tax-returns/${encodeURIComponent(periodId)}/reconciliation`, { token });
+}
+
+export function fetchWithholdingComputations(token: string) {
+  return apiFetch<WithholdingLiability[]>("/api/v1/withholding-computations", { token });
+}
+
+export function fetchEinvoiceBoard(token: string) {
+  return apiFetch<EinvoiceBoard>("/api/v1/tax-monitors/einvoices", { token });
+}
+
+export function fetchTaxAuditExport(token: string, schema: string, periodId: string) {
+  return apiFetch<TaxAuditExport>(
+    `/api/v1/tax-audit-exports?schema=${encodeURIComponent(schema)}&period=${encodeURIComponent(periodId)}`,
+    { token },
+  );
+}

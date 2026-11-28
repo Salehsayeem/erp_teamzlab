@@ -80,6 +80,10 @@ export default function AppSidebar({
         { href: "finance/currencies", label: dict.nav.currencies },
         { href: "finance/dimensions", label: dict.nav.dimensions },
         { href: "finance/number-series", label: dict.nav.numberSeries },
+        { href: "finance/tax", label: dict.nav.tax },
+        { href: "finance/tax/jurisdictions", label: dict.nav.taxJurisdictions },
+        { href: "finance/tax/workpapers", label: dict.nav.taxWorkpapers },
+        { href: "finance/tax/monitors", label: dict.nav.taxMonitors },
       ],
     },
     {
