@@ -647,6 +647,10 @@ public class FinanceDeepP2Tests : IClassFixture<TestApiFactory>
             .Single(f => f.GetProperty("kind").GetString() == "duplicate");
         Assert.Contains(balancedJournal, dupFlag.GetProperty("sourceId").GetString());
         Assert.Equal(-10.00m, dupFlag.GetProperty("amount").GetDecimal());
+        // the duplicate over-count explains the variance too: GL −17.50 vs a doubled snapshot
+        // −20.00 is a +2.50 residual = missing −7.50 + duplicate over-count +10.00 → unexplained 0
+        // (review fix 1: the over-count combines with the OPPOSITE sign to the missing sum)
+        Assert.Equal(0m, afterDup.GetProperty("data").GetProperty("unexplainedDifference").GetDecimal());
 
         // no posted data was auto-adjusted: both journals are still Posted with their lines intact
         var journals = await GetAsync("/api/v1/journals", Admin);
@@ -772,5 +776,110 @@ public class FinanceDeepP2Tests : IClassFixture<TestApiFactory>
         var published = await PostAsync($"/api/v1/tax-codes/{v1}/publications/{makerPubId}/approvals", new { }, Fin);
         Assert.Equal(HttpStatusCode.OK, published.StatusCode);
         Assert.Equal("Published", (await Json(published)).GetProperty("data").GetProperty("status").GetString());
+    }
+
+    // Q-F1 (ratified): the minimal registry lands WITH the accounting-basis FinanceSetting keys —
+    // the rows must resolve on a fresh database, not just the jurisdiction registry.
+    [Fact]
+    public void Accounting_Basis_Keys_Are_Seeded_As_FinanceSetting_Rows()
+    {
+        var options = new DbContextOptionsBuilder<ErpDbContext>().UseNpgsql(_factory.ConnectionString).Options;
+        using var db = new ErpDbContext(options);
+        var settings = db.FinanceSettings
+            .Where(s => s.TenantId == "T-001" && s.LegalEntityId == "LE-001")
+            .ToList();
+        Assert.Contains(settings, s => s.Key == "finance.accounting_basis" && s.Value == "Accrual");
+        Assert.Contains(settings, s => s.Key == "finance.tax_point" && s.Value == "InvoiceDate");
+    }
+
+    // Review fix 2 — deterministic-id creates are pre-check-then-insert; two concurrent creates/
+    // publishes hit the GLOBAL PK (R14: ids are not entity-segmented yet), and the entity-scoped
+    // pre-check cannot see another entity's row (P1 CALENDAR_PERIOD_CONFLICT lesson). Each site
+    // plants the colliding row under LE-000 raw and pins the loud 409 — never a 500.
+    [Fact]
+    public async Task Deterministic_Id_Collisions_Surface_As_Conflicts_Not_500s()
+    {
+        var (periodId, date) = await CreatePeriod(98, "race");
+        var v1 = await CreateTaxCode("VAT-P2RK", 10m, "Standard", recoverable: true,
+            new DateOnly(2034, 1, 1), new DateOnly(2034, 4, 30));
+        var options = new DbContextOptionsBuilder<ErpDbContext>().UseNpgsql(_factory.ConnectionString).Options;
+
+        // (1) publication draft: LE-000 already holds {code}:PUB:1; the scoped Count+1 here
+        // computes the SAME id and the global PK rejects the insert
+        using (var db = new ErpDbContext(options))
+        {
+            db.TaxRulePublications.Add(new Erp.Api.TaxRulePublication("VAT-P2RK:PUB:1", "T-001", "LE-000",
+                "VAT-P2RK", 10m, Erp.Api.TaxBasis.Standard, true, new DateOnly(2034, 1, 1), new DateOnly(2034, 4, 30),
+                "entity-000 collision probe", Erp.Api.TaxPublicationStatus.Draft, Admin));
+            db.SaveChanges();
+        }
+        var draft = await PostAsync($"/api/v1/tax-codes/{v1}/publications",
+            new { ratePct = 11m, basis = "Standard", recoverable = true,
+                effectiveFrom = new DateOnly(2034, 6, 1), effectiveTo = (DateOnly?)null, reason = "race draft" }, Fin);
+        Assert.Equal(HttpStatusCode.Conflict, draft.StatusCode);
+        Assert.Equal("TAX_PUBLICATION_STATE_ERROR", (await Json(draft)).GetProperty("error").GetProperty("code").GetString());
+
+        // (2) workpaper: LE-000 already holds {mappingId}:{periodId} — mappings version per
+        // jurisdiction, so this test versions its own chain and stays order-independent
+        await CreateJurisdiction("JR42", "RT");
+        var map = await PostAsync("/api/v1/tax-return-mappings",
+            new { jurisdictionCode = "JR42", boxes = new object[]
+            {
+                new { box = "6.1", taxCodeCode = "VAT-P2RK", direction = "output" },
+            } }, Fin);
+        var mappingId = (await Json(map)).GetProperty("data").GetProperty("id").GetString()!;
+        using (var db = new ErpDbContext(options))
+        {
+            db.TaxWorkpapers.Add(new Erp.Api.TaxWorkpaper($"{mappingId}:{periodId}", "T-001", "LE-000",
+                periodId, mappingId, 1, "JR42", "[]", 0, 0m, Admin, DateTimeOffset.UtcNow));
+            db.SaveChanges();
+        }
+        var wp = await PostAsync($"/api/v1/tax-returns/{periodId}/workpapers", new { mappingId }, Fin);
+        Assert.Equal(HttpStatusCode.Conflict, wp.StatusCode);
+        Assert.Equal("TAX_WORKPAPER_EXISTS", (await Json(wp)).GetProperty("error").GetProperty("code").GetString());
+
+        // (3) recovery classification: LE-000 already holds TRC:{journal}:{line}
+        var inputCode = await CreateTaxCode("VAT-P2RI", 5m, "Standard", recoverable: true, Today.AddYears(-1));
+        var journalId = await PostAndApprove(
+            new object[] { ExpenseLine(100m, inputCode), ApLine(105m) }, date, "race classification fixture");
+        var lineIndex = await SourceLineIndex(journalId, "5100");
+        using (var db = new ErpDbContext(options))
+        {
+            db.TaxRecoveryClassifications.Add(new Erp.Api.TaxRecoveryClassification(
+                $"TRC:{journalId}:{lineIndex}", "T-001", "LE-000", journalId, lineIndex, inputCode,
+                5.00m, 40m, 2.00m, 3.00m, "entity-000 collision probe", Admin, DateTimeOffset.UtcNow));
+            db.SaveChanges();
+        }
+        var classification = await PostAsync("/api/v1/tax-recovery-classifications",
+            new { journalId, lineIndex, recoverablePct = 50m, reason = "race" }, Fin);
+        Assert.Equal(HttpStatusCode.Conflict, classification.StatusCode);
+        Assert.Equal("TAX_RECOVERY_STATE_ERROR", (await Json(classification)).GetProperty("error").GetProperty("code").GetString());
+
+        // (4) publication approval: NextVersion is entity-scoped, the revision id PK is global —
+        // a fresh family avoids the PUB:1 id the step-1 probe permanently occupies, and LE-000
+        // planting TC-VAT-P2R2-V2 makes the publish insert collide (never a silent V3 hop)
+        var v1b = await CreateTaxCode("VAT-P2R2", 10m, "Standard", recoverable: true,
+            new DateOnly(2034, 1, 1), new DateOnly(2034, 4, 30));
+        var draft2 = await PostAsync($"/api/v1/tax-codes/{v1b}/publications",
+            new { ratePct = 12m, basis = "Standard", recoverable = true,
+                effectiveFrom = new DateOnly(2034, 7, 1), effectiveTo = (DateOnly?)null, reason = "race publish" }, Fin);
+        Assert.Equal(HttpStatusCode.Created, draft2.StatusCode);
+        var draft2Id = (await Json(draft2)).GetProperty("data").GetProperty("id").GetString()!;
+        using (var db = new ErpDbContext(options))
+        {
+            db.TaxCodes.Add(new Erp.Api.TaxCode("TC-VAT-P2R2-V2", "T-001", "LE-000", "VAT-P2R2", "BD",
+                99m, Erp.Api.TaxBasis.Standard, true, new DateOnly(2034, 7, 1), null, 2, Admin, DateTimeOffset.UtcNow));
+            db.SaveChanges();
+        }
+        var approve = await PostAsync($"/api/v1/tax-codes/{v1b}/publications/{draft2Id}/approvals", new { }, Admin);
+        Assert.Equal(HttpStatusCode.Conflict, approve.StatusCode);
+        Assert.Equal("TAX_PUBLICATION_STATE_ERROR", (await Json(approve)).GetProperty("error").GetProperty("code").GetString());
+        // the collision loses loudly AND atomically: the draft stays Draft with nothing half-committed
+        var pubs = await GetAsync($"/api/v1/tax-codes/{v1b}/publications", Fin);
+        Assert.Contains(pubs.GetProperty("data").EnumerateArray(),
+            p => p.GetProperty("id").GetString() == draft2Id && p.GetProperty("status").GetString() == "Draft");
+        var codes = await GetAsync("/api/v1/tax-codes", Fin);
+        Assert.DoesNotContain(codes.GetProperty("data").EnumerateArray(),
+            c => c.GetProperty("id").GetString() == "TC-VAT-P2R2-V2");
     }
 }

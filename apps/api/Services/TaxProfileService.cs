@@ -232,7 +232,22 @@ public sealed class TaxProfileService(
         db.TaxRulePublications.Add(publication);
         audit.Log(user, "draft", "tax_publication", publication.Id,
             $"Publication {publication.Id} drafted for {publication.Code}: {publication.RatePct:0.##}% ({publication.Basis}), effective {publication.EffectiveFrom:yyyy-MM-dd}, prepared by {user.Email}.");
-        db.SaveChanges();
+        try
+        {
+            db.SaveChanges();
+        }
+        catch (DbUpdateException ex) when (ex.InnerException is Npgsql.PostgresException
+        {
+            SqlState: "23505",
+            ConstraintName: "PK_tax_rule_publications",
+        })
+        {
+            // review fix 2 — {code}:PUB:{n} is deterministic and the PK is global while ids stay
+            // unsegmented (R14): the entity-scoped Count pre-check cannot see another entity's
+            // same-numbered draft, so the PK is the real guard. Loud 409, never a 500.
+            return (null, "TAX_PUBLICATION_STATE_ERROR",
+                $"Publication {publication.Id} was created concurrently (global id collision); reload and retry.");
+        }
         return (publication, null, null);
     }
 
@@ -280,6 +295,18 @@ public sealed class TaxProfileService(
         {
             // status is a concurrency token — a stale approve of an already-published rule writes nothing
             return (null, "TAX_PUBLICATION_STATE_ERROR", $"Publication {publication.Id} was resolved concurrently; reload and re-decide.");
+        }
+        catch (DbUpdateException ex) when (ex.InnerException is Npgsql.PostgresException
+        {
+            SqlState: "23505",
+            ConstraintName: "PK_tax_codes",
+        })
+        {
+            // review fix 2 — NextVersion is entity-scoped, the revision id PK is global (R14):
+            // two publishes (or another entity's revision) can claim the same TC-<code>-V<n>;
+            // the loser commits nothing (revision + status flip + audit are one SaveChanges)
+            return (null, "TAX_PUBLICATION_STATE_ERROR",
+                $"Revision {revision.Id} already exists globally; this publish lost the race and committed nothing — reload and re-decide.");
         }
         return (PublicationProjection(published, preview), null, null);
     }
@@ -362,7 +389,21 @@ public sealed class TaxProfileService(
         db.TaxWorkpapers.Add(workpaper);
         audit.Log(user, "create", "tax_workpaper", workpaper.Id,
             $"Workpaper {workpaper.Id} created for period {period.Name} from mapping {mapping.Id} v{mapping.Version}: {mappedSources} source component(s) across {snapshot.Count} box(es), total {workpaper.Total:0.00}.");
-        db.SaveChanges();
+        try
+        {
+            db.SaveChanges();
+        }
+        catch (DbUpdateException ex) when (ex.InnerException is Npgsql.PostgresException
+        {
+            SqlState: "23505",
+            ConstraintName: "PK_tax_workpapers",
+        })
+        {
+            // review fix 2 — deterministic {mappingId}:{periodId} id, global PK (R14); the scoped
+            // pre-check cannot see another entity's same-named workpaper
+            return (null, "TAX_WORKPAPER_EXISTS",
+                $"Period {periodId} already has a workpaper for mapping {mapping.Id} (created concurrently); recreate only through a new mapping version.");
+        }
         return (WorkpaperProjection(workpaper), null, null);
     }
 
@@ -404,14 +445,22 @@ public sealed class TaxProfileService(
         var snapshot = SnapshotSources(workpaper.BoxesJson);
         var snapshotIds = snapshot.Select(s => s.SourceId).ToHashSet();
 
-        var flags = gl.Where(c => !snapshotIds.Contains(c.SourceId))
-            .Select(c => new { kind = "missing", sourceId = c.SourceId, amount = c.Amount }).ToList();
-        flags.AddRange(snapshot.GroupBy(s => s.SourceId).Where(g => g.Count() > 1)
-            .Select(g => new { kind = "duplicate", sourceId = g.Key, amount = g.First().Amount }));
+        // missing = a GL component the snapshot never counted; duplicate = a source the snapshot
+        // counted more than once (duplicated mapping entries). glTotal − returnTotal equals
+        // Σmissing − Σ(count−1)×dupAmount, so the duplicate over-count combines with the OPPOSITE
+        // sign to the missing sum — review fix 1 (the old single-sum formula reported +20.00
+        // unexplained on the double-counted fixture instead of the true 0).
+        var missing = gl.Where(c => !snapshotIds.Contains(c.SourceId))
+            .Select(c => new ReconFlag("missing", c.SourceId, c.Amount)).ToList();
+        var duplicates = snapshot.GroupBy(s => s.SourceId).Where(g => g.Count() > 1)
+            .Select(g => (Flag: new ReconFlag("duplicate", g.Key, g.First().Amount),
+                OverCount: (g.Count() - 1) * g.First().Amount)).ToList();
+        var flags = missing.Concat(duplicates.Select(d => d.Flag)).ToList();
 
         var glTotal = gl.Sum(c => c.Amount);
         var returnTotal = snapshot.Sum(s => s.Amount);
-        var unexplained = glTotal - returnTotal - flags.Sum(f => f.amount);
+        var unexplained = glTotal - returnTotal - missing.Sum(f => f.Amount)
+            + duplicates.Sum(d => d.OverCount);
         var recon = new
         {
             periodId, workpaperId = workpaper.Id, workpaper.MappingId, workpaper.MappingVersion, workpaper.JurisdictionCode,
@@ -459,7 +508,20 @@ public sealed class TaxProfileService(
         db.TaxRecoveryClassifications.Add(classification);
         audit.Log(user, "create", "tax_recovery_classification", classification.Id,
             $"Recovery classification {id}: {classification.RecoverablePct:0.##}% of {classification.SourceAmount:0.00} → recoverable {classification.RecoverableAmount:0.00} + nonrecoverable {classification.NonrecoverableAmount:0.00} (exact split) by {user.Email}.");
-        db.SaveChanges();
+        try
+        {
+            db.SaveChanges();
+        }
+        catch (DbUpdateException ex) when (ex.InnerException is Npgsql.PostgresException
+        {
+            SqlState: "23505",
+            ConstraintName: "PK_tax_recovery_classifications",
+        })
+        {
+            // review fix 2 — deterministic TRC:{journal}:{line} id, global PK (R14)
+            return (null, "TAX_RECOVERY_STATE_ERROR",
+                $"Line {request.LineIndex} of journal {journal.Id} got a recovery classification concurrently ({id}); re-decisions are new corrections, never overwrites.");
+        }
         return (classification, null, null);
     }
 
@@ -654,4 +716,5 @@ public sealed class TaxProfileService(
     private sealed record MappingBoxShape(string Box, string TaxCodeCode, string Direction);
     private sealed record SnapshotSource(string SourceId, string JournalId, int LineIndex, decimal Amount);
     private sealed record SnapshotBox(string Box, decimal Amount, List<SnapshotSource>? Sources);
+    private sealed record ReconFlag(string Kind, string SourceId, decimal Amount);
 }
