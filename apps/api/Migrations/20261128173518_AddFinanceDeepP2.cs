@@ -305,11 +305,29 @@ public partial class _20261128173518_AddFinanceDeepP2 : Migration
             name: "IX_withholding_liabilities_tenant_id_legal_entity_id_payment_r~",
             table: "withholding_liabilities",
             columns: new[] { "tenant_id", "legal_entity_id", "payment_ref" });
+
+        migrationBuilder.InsertData(
+            table: "finance_settings",
+            columns: new[] { "id", "effective_from", "key", "legal_entity_id", "tenant_id", "updated_at", "updated_by", "value" },
+            values: new object[,]
+            {
+                { "FS-accounting-basis", new DateOnly(2026, 1, 1), "finance.accounting_basis", "LE-001", "T-001", null, null, "Accrual" },
+                { "FS-tax-point", new DateOnly(2026, 1, 1), "finance.tax_point", "LE-001", "T-001", null, null, "InvoiceDate" }
+            });
     }
 
     /// <inheritdoc />
     protected override void Down(MigrationBuilder migrationBuilder)
     {
+        migrationBuilder.DeleteData(
+            table: "finance_settings",
+            keyColumn: "id",
+            keyValue: "FS-accounting-basis");
+
+        migrationBuilder.DeleteData(
+            table: "finance_settings",
+            keyColumn: "id",
+            keyValue: "FS-tax-point");
         migrationBuilder.DropTable(
             name: "tax_evidences");
 

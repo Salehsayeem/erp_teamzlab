@@ -2823,5 +2823,12 @@ public class ErpDbContext(DbContextOptions<ErpDbContext> options) : DbContext(op
             new TaxJurisdiction("TJR-0002", t, le, "XS", "Cross-border test desk", "XS", TaxRoundingMethod.HalfEven,
                 Array.Empty<string>(), true, "system",
                 new DateTimeOffset(2026, 1, 1, 0, 0, 0, TimeSpan.Zero)));
+
+        // 033 (Q-F1 ratified, review fix 3): the accounting basis ships WITH the registry as
+        // FinanceSetting keys — entity configuration, never code constants; D-01's formal
+        // decision stays open and a later phase consumes these keys.
+        mb.Entity<FinanceSetting>().HasData(
+            new FinanceSetting("FS-accounting-basis", t, le, "finance.accounting_basis", "Accrual", new DateOnly(2026, 1, 1)),
+            new FinanceSetting("FS-tax-point", t, le, "finance.tax_point", "InvoiceDate", new DateOnly(2026, 1, 1)));
     }
 }

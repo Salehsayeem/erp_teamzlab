@@ -4199,6 +4199,24 @@ partial class ErpDbContextModelSnapshot : ModelSnapshot
                         LegalEntityId = "LE-001",
                         TenantId = "T-001",
                         Value = "BDT"
+                    },
+                    new
+                    {
+                        Id = "FS-accounting-basis",
+                        EffectiveFrom = new DateOnly(2026, 1, 1),
+                        Key = "finance.accounting_basis",
+                        LegalEntityId = "LE-001",
+                        TenantId = "T-001",
+                        Value = "Accrual"
+                    },
+                    new
+                    {
+                        Id = "FS-tax-point",
+                        EffectiveFrom = new DateOnly(2026, 1, 1),
+                        Key = "finance.tax_point",
+                        LegalEntityId = "LE-001",
+                        TenantId = "T-001",
+                        Value = "InvoiceDate"
                     });
             });
 
