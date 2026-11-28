@@ -171,7 +171,9 @@ export default function TaxJurisdictionsPage() {
               { key: "id", label: f.profileColumns.id, mono: true, render: (p) => p.id },
               { key: "jurisdictionCode", label: f.profileColumns.jurisdiction, mono: true, render: (p) => p.jurisdictionCode },
               { key: "name", label: f.profileColumns.name, render: (p) => p.name },
-              { key: "treatment", label: f.profileColumns.treatment, render: (p) => <Badge tone="muted">{p.treatment}</Badge> },
+              { key: "treatment", label: f.profileColumns.treatment, render: (p) => (
+                <Badge tone="muted">{f.treatments[p.treatment as keyof typeof f.treatments] ?? p.treatment}</Badge>
+              ) },
               { key: "taxCodeCode", label: f.profileColumns.taxCode, mono: true, render: (p) => p.taxCodeCode },
               { key: "withholdingRatePct", label: f.profileColumns.rate, mono: true, render: (p) => (p.withholdingRatePct !== null ? `${p.withholdingRatePct}%` : "—") },
             ]}
@@ -195,11 +197,11 @@ export default function TaxJurisdictionsPage() {
             {f.treatmentLabel}
             <select id="prof-treatment" value={profileForm.treatment}
               onChange={(e) => setProfileForm({ ...profileForm, treatment: e.target.value })}>
-              <option value="Standard">Standard</option>
-              <option value="Reduced">Reduced</option>
-              <option value="Zero">Zero</option>
-              <option value="Exempt">Exempt</option>
-              <option value="Withholding">Withholding</option>
+              <option value="Standard">{f.treatments.Standard}</option>
+              <option value="Reduced">{f.treatments.Reduced}</option>
+              <option value="Zero">{f.treatments.Zero}</option>
+              <option value="Exempt">{f.treatments.Exempt}</option>
+              <option value="Withholding">{f.treatments.Withholding}</option>
             </select>
           </label>
           <Input id="prof-taxcode" label={f.taxCodeLabel} className="input mono" value={profileForm.taxCode}

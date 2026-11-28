@@ -4085,6 +4085,7 @@ export const bn: Dict = {
       previewEmpty: "ওই তারিখ বা তার পরে এই কোডটিকে উল্লেখ করে কোনো ওপেন ডকুমেন্ট নেই।",
       openDocs: "{from} থেকে {count}টি ওপেন ডকুমেন্ট প্রভাবিত হতে পারে।",
       zeroExemptNote: "শূন্য/অব্যাহতি ভিত্তির জন্য কারণ এবং হার ০ প্রয়োজন।",
+      bases: { Standard: "স্ট্যান্ডার্ড", Zero: "শূন্য", Exempt: "অব্যাহতি" },
     },
     // FINANCE-deep P2 — এখতিয়ার ও প্রোফাইল (033)
     taxJur: {
@@ -4130,6 +4131,7 @@ export const bn: Dict = {
       loadFailed: "এখতিয়ার ও প্রোফাইল লোড করা যায়নি।",
       actionFailed: "পরিবর্তনটি সংরক্ষিত হয়নি।",
       invalidInput: "কোড, নাম ও দেশ যাচাই করুন।",
+      treatments: { Standard: "স্ট্যান্ডার্ড", Reduced: "হ্রাস", Zero: "শূন্য", Exempt: "অব্যাহতি", Withholding: "উত্স-কর" },
     },
     // FINANCE-deep P2 — ওয়ার্কপেপার ও রিকনসিলিয়েশন (036/041)
     taxWp: {
@@ -4181,6 +4183,7 @@ export const bn: Dict = {
         errors: "ত্রুটি",
       },
       countsTitle: "অবস্থা অনুযায়ী গণনা",
+      counts: { Transmitted: "প্রেরিত", ValidationFailed: "যাচাই ব্যর্থ", NotEnabled: "সক্রিয় নয়" },
       exportTitle: "কাঠামোবদ্ধ অডিট এক্সপোর্ট (038)",
       exportHint: "অনুমোদিত স্কিমার অধীনে একটি পিরিয়ন্ডের জন্য গণনা, মোট ও উত্স লিনিয়েজ এক্সপোর্ট করে। অসমর্থিত বা বাতিল স্কিমা বন্ধ থাকে।",
       schemaLabel: "স্কিমা",

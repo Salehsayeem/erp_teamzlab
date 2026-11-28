@@ -225,7 +225,7 @@ export default function TaxWorkpapersPage() {
               { key: "id", label: "ID", mono: true, render: (w) => w.id },
               { key: "mappingVersion", label: f.mappingVersion, mono: true, render: (w) => `v${w.mappingVersion}` },
               { key: "boxes", label: f.columns.box, render: (w) => w.boxes.map((b) => `${b.box}: ${b.amount}`).join(" · ") },
-              { key: "sourceCount", label: f.columns.sources, mono: true, render: (w) => String(w.sourceCount) },
+              { key: "sourceCount", label: f.columns.sources, render: (w) => f.sourceCount.replace("{count}", String(w.sourceCount)) },
               { key: "total", label: f.total, mono: true, render: (w) => String(w.total) },
               { key: "createdAt", label: f.columns.createdAt, render: (w) => <span className="t-caption">{fmtDate(w.createdAt, locale)}</span> },
             ]}

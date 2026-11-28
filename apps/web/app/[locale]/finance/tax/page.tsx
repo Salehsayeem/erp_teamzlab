@@ -50,6 +50,7 @@ export default function TaxPage() {
   const [form, setForm] = useState({ code: "", rate: "10", basis: "Standard", recoverable: true, from: "", to: "", reason: "" });
   const [formError, setFormError] = useState<string | null>(null);
   const [drafting, setDrafting] = useState(false);
+  const [draftConfirm, setDraftConfirm] = useState(false);
   const [draftForm, setDraftForm] = useState({ rate: "", basis: "Standard", recoverable: true, from: "", to: "", reason: "" });
   const [draftError, setDraftError] = useState<string | null>(null);
   const [approving, setApproving] = useState<TaxRulePublication | null>(null);
@@ -177,7 +178,7 @@ export default function TaxPage() {
                         ) },
                         { key: "jurisdiction", label: f.columns.jurisdiction, render: (c) => c.jurisdiction },
                         { key: "rate", label: f.columns.rate, mono: true, render: (c) => `${c.ratePct}%` },
-                        { key: "basis", label: f.columns.basis, render: (c) => <Badge tone="muted">{c.basis}</Badge> },
+                        { key: "basis", label: f.columns.basis, render: (c) => <Badge tone="muted">{f.bases[c.basis as keyof typeof f.bases] ?? c.basis}</Badge> },
                         { key: "recoverable", label: f.columns.recoverable, render: (c) => (c.recoverable ? f.columns.recoverable : "—") },
                         { key: "from", label: f.columns.from, mono: true, render: (c) => c.effectiveFrom },
                         { key: "to", label: f.columns.to, mono: true, render: (c) => c.effectiveTo ?? "—" },
@@ -195,9 +196,9 @@ export default function TaxPage() {
                     <label className="field" htmlFor="tax-basis">
                       {f.basisLabel}
                       <select id="tax-basis" value={form.basis} onChange={(e) => setForm({ ...form, basis: e.target.value })}>
-                        <option value="Standard">Standard</option>
-                        <option value="Zero">Zero</option>
-                        <option value="Exempt">Exempt</option>
+                        <option value="Standard">{f.bases.Standard}</option>
+                        <option value="Zero">{f.bases.Zero}</option>
+                        <option value="Exempt">{f.bases.Exempt}</option>
                       </select>
                     </label>
                     <label className="field" htmlFor="tax-recoverable">
@@ -235,9 +236,9 @@ export default function TaxPage() {
                         <label className="field" htmlFor="pub-basis">
                           {f.basisLabel}
                           <select id="pub-basis" value={draftForm.basis} onChange={(e) => setDraftForm({ ...draftForm, basis: e.target.value })}>
-                            <option value="Standard">Standard</option>
-                            <option value="Zero">Zero</option>
-                            <option value="Exempt">Exempt</option>
+                            <option value="Standard">{f.bases.Standard}</option>
+                            <option value="Zero">{f.bases.Zero}</option>
+                            <option value="Exempt">{f.bases.Exempt}</option>
                           </select>
                         </label>
                         <label className="field" htmlFor="pub-recoverable">
@@ -253,7 +254,7 @@ export default function TaxPage() {
                           onChange={(e) => setDraftForm({ ...draftForm, reason: e.target.value })} />
                         {draftError ? <p className="banner" role="alert">{draftError}</p> : null}
                         <div className="row-actions">
-                          <Button loading={drafting} disabled={drafting} onClick={() => void submitDraft()}>{f.publishAction}</Button>
+                          <Button loading={false} disabled={drafting} onClick={() => setDraftConfirm(true)}>{f.publishAction}</Button>
                           <Button variant="secondary" loading={previewBusy} disabled={previewBusy} onClick={() => void showPreview(null)}>
                             {f.previewAction}
                           </Button>
@@ -296,6 +297,18 @@ export default function TaxPage() {
           },
         ]}
       />
+<Modal open={draftConfirm} onClose={() => setDraftConfirm(false)} title={f.publishTitle} closeLabel={t.common.cancel}>
+        <div className="stack">
+          <p>{f.publishBody
+            .replace("{code}", selected?.code ?? "")
+            .replace("{rate}", draftForm.rate || "—")
+            .replace("{from}", draftForm.from || "—")}</p>
+          <div className="row-actions">
+            <Button variant="secondary" onClick={() => setDraftConfirm(false)}>{t.common.cancel}</Button>
+            <Button loading={drafting} disabled={drafting} onClick={() => { setDraftConfirm(false); void submitDraft(); }}>{f.publishAction}</Button>
+          </div>
+        </div>
+      </Modal>
       <Modal open={approving !== null} onClose={() => setApproving(null)} title={f.approveTitle} closeLabel={t.common.cancel} busy={approveBusy}>
         {approving && selected ? (
           <div className="stack">

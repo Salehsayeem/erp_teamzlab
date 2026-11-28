@@ -81,10 +81,11 @@ export default function TaxMonitorsPage() {
       {banner ? <p className='banner' role='alert'>{banner}</p> : null}
       <section className='card'>
         <h2 className='t-title'>{f.boardTitle}</h2>
+        <p className='t-caption'>{f.countsTitle}</p>
         <div className='row-actions'>
-          <Badge tone='success'>{'Transmitted: ' + (board?.counts['Transmitted'] ?? 0)}</Badge>
-          <Badge tone='warning'>{'ValidationFailed: ' + (board?.counts['ValidationFailed'] ?? 0)}</Badge>
-          <Badge tone='muted'>{'NotEnabled: ' + (board?.counts['NotEnabled'] ?? 0)}</Badge>
+          <Badge tone='success'>{f.counts.Transmitted + ': ' + (board?.counts['Transmitted'] ?? 0)}</Badge>
+          <Badge tone='warning'>{f.counts.ValidationFailed + ': ' + (board?.counts['ValidationFailed'] ?? 0)}</Badge>
+          <Badge tone='muted'>{f.counts.NotEnabled + ': ' + (board?.counts['NotEnabled'] ?? 0)}</Badge>
         </div>
         {board !== null && board.submissions.length === 0 ? (
           <EmptyState title={f.empty} />
@@ -98,7 +99,7 @@ export default function TaxMonitorsPage() {
               { key: 'jurisdiction', label: f.columns.jurisdiction, render: (s) => s.jurisdiction },
               { key: 'schemaVersion', label: f.columns.schema, mono: true, render: (s) => s.schemaVersion },
               { key: 'correlationId', label: f.columns.correlation, mono: true, render: (s) => s.correlationId },
-              { key: 'status', label: f.columns.status, render: (s) => <Badge tone={statusTone(s.status)}>{s.status}</Badge> },
+              { key: 'status', label: f.columns.status, render: (s) => <Badge tone={statusTone(s.status)}>{f.counts[s.status as keyof typeof f.counts] ?? s.status}</Badge> },
               { key: 'submittedAt', label: f.columns.submitted, render: (s) => <span className='t-caption'>{fmtDate(s.submittedAt, locale)}</span> },
               { key: 'errorsJson', label: f.columns.errors, render: (s) => <span className='t-caption'>{s.errorsJson ?? String.fromCharCode(8212)}</span> },
             ]}

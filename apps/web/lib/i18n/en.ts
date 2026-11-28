@@ -4081,6 +4081,7 @@ export const en = {
       previewEmpty: "No open documents cite this code on or after that date.",
       openDocs: "{count} open document(s) would be affected from {from}.",
       zeroExemptNote: "Zero/Exempt basis needs a reason and rate 0.",
+      bases: { Standard: "Standard", Zero: "Zero", Exempt: "Exempt" },
     },
     // FINANCE-deep P2 — jurisdictions + profiles (033)
     taxJur: {
@@ -4126,6 +4127,7 @@ export const en = {
       loadFailed: "Could not load jurisdictions and profiles.",
       actionFailed: "The change was not saved.",
       invalidInput: "Check the code, name, and country.",
+      treatments: { Standard: "Standard", Reduced: "Reduced", Zero: "Zero", Exempt: "Exempt", Withholding: "Withholding" },
     },
     // FINANCE-deep P2 — workpapers + reconciliation (036/041)
     taxWp: {
@@ -4177,6 +4179,7 @@ export const en = {
         errors: "Errors",
       },
       countsTitle: "Counts by state",
+      counts: { Transmitted: "Transmitted", ValidationFailed: "Validation failures", NotEnabled: "Not enabled" },
       exportTitle: "Structured audit export (038)",
       exportHint: "Exports counts, totals and source lineage for a period under an approved schema. Unsupported or superseded schemas are blocked.",
       schemaLabel: "Schema",
