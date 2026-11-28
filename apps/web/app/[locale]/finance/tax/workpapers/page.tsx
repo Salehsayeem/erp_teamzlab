@@ -8,6 +8,7 @@ import {
   createTaxWorkpaper,
   fetchFiscalPeriods,
   fetchTaxCodes,
+  fetchTaxJurisdictions,
   fetchTaxMappings,
   fetchTaxReconciliation,
   fetchTaxWorkpapers,
@@ -43,6 +44,7 @@ export default function TaxWorkpapersPage() {
   const [periods, setPeriods] = useState<{ id: string; name: string }[] | null>(null);
   const [periodId, setPeriodId] = useState("");
   const [codes, setCodes] = useState<TaxCodeRow[] | null>(null);
+  const [jurisdictions, setJurisdictions] = useState<{ code: string; name: string }[] | null>(null);
   const [mappings, setMappings] = useState<TaxReturnMapping[] | null>(null);
   const [workpapers, setWorkpapers] = useState<TaxWorkpaperRow[] | null>(null);
   const [recon, setRecon] = useState<TaxReconciliation | null>(null);
@@ -68,11 +70,17 @@ export default function TaxWorkpapersPage() {
   const load = useCallback(async () => {
     if (!token) return;
     setPhase("loading");
-    const [p, c, m] = await Promise.all([fetchFiscalPeriods(token), fetchTaxCodes(token), fetchTaxMappings(token)]);
-    if (p.ok && c.ok && m.ok) {
+    const [p, c, m, j] = await Promise.all([
+      fetchFiscalPeriods(token),
+      fetchTaxCodes(token),
+      fetchTaxMappings(token),
+      fetchTaxJurisdictions(token),
+    ]);
+    if (p.ok && c.ok && m.ok && j.ok) {
       setPeriods(p.data);
       setCodes(c.data);
       setMappings(m.data);
+      setJurisdictions(j.data);
       setPhase("success");
     } else {
       setPhase("error");
@@ -150,6 +158,7 @@ export default function TaxWorkpapersPage() {
             <select id="map-jurisdiction" value={mappingForm.jurisdiction}
               onChange={(e) => setMappingForm({ ...mappingForm, jurisdiction: e.target.value })}>
               <option value="">—</option>
+              {jurisdictions?.map((j) => <option key={j.code} value={j.code}>{j.code} — {j.name}</option>)}
             </select>
           </label>
           {mappingForm.rows.map((row, i) => (
