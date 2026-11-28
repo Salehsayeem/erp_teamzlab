@@ -121,8 +121,10 @@ public sealed class TaxProfileService(
         {
             if (jurisdiction.AllowProvisionalEvidence && request.ProvisionalHold == true)
             {
+                // the hold decision is audited and committed — a provisional exemption must never be silent
                 audit.Emit(user, "finance.tax.evidence.provisional",
                     new { jurisdiction = jurisdiction.Code, counterpartyId = request.CounterpartyId, testDate = request.TestDate });
+                db.SaveChanges();
                 return (null, null, "ProvisionalHold");
             }
             return ("TAX_EVIDENCE_INVALID",
