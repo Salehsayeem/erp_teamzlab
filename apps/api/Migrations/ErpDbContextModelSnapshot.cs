@@ -16,7 +16,7 @@ partial class ErpDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261127182542_AddPoReadSeed";
+    public override string LastMigrationId => "20261128173518_AddFinanceDeepP2";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -231,11 +231,20 @@ partial class ErpDbContextModelSnapshot : ModelSnapshot
 
         modelBuilder.HasSequence("doc_sup");
 
+        modelBuilder.HasSequence("doc_tev");
+
+        modelBuilder.HasSequence("doc_tjr")
+            .StartsAt(3L);
+
         modelBuilder.HasSequence("doc_tmc");
 
         modelBuilder.HasSequence("doc_tme");
 
+        modelBuilder.HasSequence("doc_tpf");
+
         modelBuilder.HasSequence("doc_trf");
+
+        modelBuilder.HasSequence("doc_trn");
 
         modelBuilder.HasSequence("doc_tsk");
 
@@ -250,6 +259,8 @@ partial class ErpDbContextModelSnapshot : ModelSnapshot
         modelBuilder.HasSequence("doc_wfp");
 
         modelBuilder.HasSequence("doc_wh");
+
+        modelBuilder.HasSequence("doc_whl");
 
         modelBuilder.HasSequence("doc_wkc");
 
@@ -1823,6 +1834,7 @@ partial class ErpDbContextModelSnapshot : ModelSnapshot
                     .HasColumnName("period_id");
 
                 b.Property<int>("Status")
+                    .IsConcurrencyToken()
                     .HasColumnType("integer")
                     .HasColumnName("status");
 
@@ -12190,6 +12202,490 @@ partial class ErpDbContextModelSnapshot : ModelSnapshot
                 b.ToTable("tax_elections");
             });
 
+        modelBuilder.Entity("Erp.Api.TaxEvidence", b =>
+            {
+                b.Property<string>("Id")
+                    .HasColumnType("text")
+                    .HasColumnName("id");
+
+                b.Property<string>("CounterpartyId")
+                    .IsRequired()
+                    .HasColumnType("text")
+                    .HasColumnName("counterparty_id");
+
+                b.Property<DateTimeOffset>("CreatedAt")
+                    .HasColumnType("timestamp with time zone")
+                    .HasColumnName("created_at");
+
+                b.Property<string>("CreatedBy")
+                    .IsRequired()
+                    .HasColumnType("text")
+                    .HasColumnName("created_by");
+
+                b.Property<string>("EvidenceRef")
+                    .IsRequired()
+                    .HasColumnType("text")
+                    .HasColumnName("evidence_ref");
+
+                b.Property<string>("JurisdictionCode")
+                    .IsRequired()
+                    .HasColumnType("text")
+                    .HasColumnName("jurisdiction_code");
+
+                b.Property<int>("Kind")
+                    .HasColumnType("integer")
+                    .HasColumnName("kind");
+
+                b.Property<string>("LegalEntityId")
+                    .IsRequired()
+                    .HasColumnType("text")
+                    .HasColumnName("legal_entity_id");
+
+                b.Property<string>("Reason")
+                    .IsRequired()
+                    .HasColumnType("text")
+                    .HasColumnName("reason");
+
+                b.Property<string>("TenantId")
+                    .IsRequired()
+                    .HasColumnType("text")
+                    .HasColumnName("tenant_id");
+
+                b.Property<DateOnly>("ValidFrom")
+                    .HasColumnType("date")
+                    .HasColumnName("valid_from");
+
+                b.Property<DateOnly>("ValidTo")
+                    .HasColumnType("date")
+                    .HasColumnName("valid_to");
+
+                b.HasKey("Id");
+
+                b.HasIndex("TenantId", "LegalEntityId");
+
+                b.HasIndex("TenantId", "LegalEntityId", "CounterpartyId");
+
+                b.HasIndex("TenantId", "LegalEntityId", "EvidenceRef")
+                    .IsUnique();
+
+                b.ToTable("tax_evidences");
+            });
+
+        modelBuilder.Entity("Erp.Api.TaxJurisdiction", b =>
+            {
+                b.Property<string>("Id")
+                    .HasColumnType("text")
+                    .HasColumnName("id");
+
+                b.Property<bool>("AllowProvisionalEvidence")
+                    .HasColumnType("boolean")
+                    .HasColumnName("allow_provisional_evidence");
+
+                b.Property<string>("Code")
+                    .IsRequired()
+                    .HasColumnType("text")
+                    .HasColumnName("code");
+
+                b.Property<string>("Country")
+                    .IsRequired()
+                    .HasColumnType("text")
+                    .HasColumnName("country");
+
+                b.Property<DateTimeOffset>("CreatedAt")
+                    .HasColumnType("timestamp with time zone")
+                    .HasColumnName("created_at");
+
+                b.Property<string>("CreatedBy")
+                    .IsRequired()
+                    .HasColumnType("text")
+                    .HasColumnName("created_by");
+
+                b.Property<string>("LegalEntityId")
+                    .IsRequired()
+                    .HasColumnType("text")
+                    .HasColumnName("legal_entity_id");
+
+                b.Property<string>("Name")
+                    .IsRequired()
+                    .HasColumnType("text")
+                    .HasColumnName("name");
+
+                b.PrimitiveCollection<string[]>("RequiredFacts")
+                    .IsRequired()
+                    .HasColumnType("text[]")
+                    .HasColumnName("required_facts");
+
+                b.Property<int>("RoundingMethod")
+                    .HasColumnType("integer")
+                    .HasColumnName("rounding_method");
+
+                b.Property<string>("TenantId")
+                    .IsRequired()
+                    .HasColumnType("text")
+                    .HasColumnName("tenant_id");
+
+                b.HasKey("Id");
+
+                b.HasIndex("TenantId", "LegalEntityId");
+
+                b.HasIndex("TenantId", "LegalEntityId", "Code")
+                    .IsUnique();
+
+                b.HasIndex("TenantId", "LegalEntityId", "Country");
+
+                b.ToTable("tax_jurisdictions");
+
+                b.HasData(
+                    new
+                    {
+                        Id = "TJR-0001",
+                        AllowProvisionalEvidence = false,
+                        Code = "BD",
+                        Country = "BD",
+                        CreatedAt = new DateTimeOffset(new DateTime(2026, 1, 1, 0, 0, 0, 0, DateTimeKind.Unspecified), new TimeSpan(0, 0, 0, 0, 0)),
+                        CreatedBy = "system",
+                        LegalEntityId = "LE-001",
+                        Name = "Bangladesh (NBR)",
+                        RequiredFacts = new[] { "place_of_supply", "registration" },
+                        RoundingMethod = 0,
+                        TenantId = "T-001"
+                    },
+                    new
+                    {
+                        Id = "TJR-0002",
+                        AllowProvisionalEvidence = true,
+                        Code = "XS",
+                        Country = "XS",
+                        CreatedAt = new DateTimeOffset(new DateTime(2026, 1, 1, 0, 0, 0, 0, DateTimeKind.Unspecified), new TimeSpan(0, 0, 0, 0, 0)),
+                        CreatedBy = "system",
+                        LegalEntityId = "LE-001",
+                        Name = "Cross-border test desk",
+                        RequiredFacts = new string[0],
+                        RoundingMethod = 1,
+                        TenantId = "T-001"
+                    });
+            });
+
+        modelBuilder.Entity("Erp.Api.TaxProfile", b =>
+            {
+                b.Property<string>("Id")
+                    .HasColumnType("text")
+                    .HasColumnName("id");
+
+                b.Property<DateTimeOffset>("CreatedAt")
+                    .HasColumnType("timestamp with time zone")
+                    .HasColumnName("created_at");
+
+                b.Property<string>("CreatedBy")
+                    .IsRequired()
+                    .HasColumnType("text")
+                    .HasColumnName("created_by");
+
+                b.Property<string>("JurisdictionCode")
+                    .IsRequired()
+                    .HasColumnType("text")
+                    .HasColumnName("jurisdiction_code");
+
+                b.Property<string>("LegalEntityId")
+                    .IsRequired()
+                    .HasColumnType("text")
+                    .HasColumnName("legal_entity_id");
+
+                b.Property<string>("Name")
+                    .IsRequired()
+                    .HasColumnType("text")
+                    .HasColumnName("name");
+
+                b.Property<string>("TaxCodeCode")
+                    .IsRequired()
+                    .HasColumnType("text")
+                    .HasColumnName("tax_code_code");
+
+                b.Property<string>("TenantId")
+                    .IsRequired()
+                    .HasColumnType("text")
+                    .HasColumnName("tenant_id");
+
+                b.Property<int>("Treatment")
+                    .HasColumnType("integer")
+                    .HasColumnName("treatment");
+
+                b.Property<decimal?>("WithholdingRatePct")
+                    .HasColumnType("numeric")
+                    .HasColumnName("withholding_rate_pct");
+
+                b.HasKey("Id");
+
+                b.HasIndex("TenantId", "LegalEntityId");
+
+                b.HasIndex("TenantId", "LegalEntityId", "JurisdictionCode");
+
+                b.ToTable("tax_profiles");
+            });
+
+        modelBuilder.Entity("Erp.Api.TaxRecoveryClassification", b =>
+            {
+                b.Property<string>("Id")
+                    .HasColumnType("text")
+                    .HasColumnName("id");
+
+                b.Property<DateTimeOffset>("ClassifiedAt")
+                    .HasColumnType("timestamp with time zone")
+                    .HasColumnName("classified_at");
+
+                b.Property<string>("ClassifiedBy")
+                    .IsRequired()
+                    .HasColumnType("text")
+                    .HasColumnName("classified_by");
+
+                b.Property<string>("JournalId")
+                    .IsRequired()
+                    .HasColumnType("text")
+                    .HasColumnName("journal_id");
+
+                b.Property<string>("LegalEntityId")
+                    .IsRequired()
+                    .HasColumnType("text")
+                    .HasColumnName("legal_entity_id");
+
+                b.Property<int>("LineIndex")
+                    .HasColumnType("integer")
+                    .HasColumnName("line_index");
+
+                b.Property<decimal>("NonrecoverableAmount")
+                    .HasColumnType("numeric")
+                    .HasColumnName("nonrecoverable_amount");
+
+                b.Property<string>("Reason")
+                    .HasColumnType("text")
+                    .HasColumnName("reason");
+
+                b.Property<decimal>("RecoverableAmount")
+                    .HasColumnType("numeric")
+                    .HasColumnName("recoverable_amount");
+
+                b.Property<decimal>("RecoverablePct")
+                    .HasColumnType("numeric")
+                    .HasColumnName("recoverable_pct");
+
+                b.Property<decimal>("SourceAmount")
+                    .HasColumnType("numeric")
+                    .HasColumnName("source_amount");
+
+                b.Property<string>("TaxCodeId")
+                    .IsRequired()
+                    .HasColumnType("text")
+                    .HasColumnName("tax_code_id");
+
+                b.Property<string>("TenantId")
+                    .IsRequired()
+                    .HasColumnType("text")
+                    .HasColumnName("tenant_id");
+
+                b.HasKey("Id");
+
+                b.HasIndex("TenantId", "LegalEntityId");
+
+                b.HasIndex("TenantId", "LegalEntityId", "JournalId");
+
+                b.ToTable("tax_recovery_classifications");
+            });
+
+        modelBuilder.Entity("Erp.Api.TaxReturnMapping", b =>
+            {
+                b.Property<string>("Id")
+                    .HasColumnType("text")
+                    .HasColumnName("id");
+
+                b.Property<string>("BoxesJson")
+                    .IsRequired()
+                    .HasColumnType("text")
+                    .HasColumnName("boxes_json");
+
+                b.Property<DateTimeOffset>("CreatedAt")
+                    .HasColumnType("timestamp with time zone")
+                    .HasColumnName("created_at");
+
+                b.Property<string>("CreatedBy")
+                    .IsRequired()
+                    .HasColumnType("text")
+                    .HasColumnName("created_by");
+
+                b.Property<string>("JurisdictionCode")
+                    .IsRequired()
+                    .HasColumnType("text")
+                    .HasColumnName("jurisdiction_code");
+
+                b.Property<string>("LegalEntityId")
+                    .IsRequired()
+                    .HasColumnType("text")
+                    .HasColumnName("legal_entity_id");
+
+                b.Property<string>("TenantId")
+                    .IsRequired()
+                    .HasColumnType("text")
+                    .HasColumnName("tenant_id");
+
+                b.Property<int>("Version")
+                    .HasColumnType("integer")
+                    .HasColumnName("version");
+
+                b.HasKey("Id");
+
+                b.HasIndex("TenantId", "LegalEntityId");
+
+                b.HasIndex("TenantId", "LegalEntityId", "JurisdictionCode", "Version")
+                    .IsUnique();
+
+                b.ToTable("tax_return_mappings");
+            });
+
+        modelBuilder.Entity("Erp.Api.TaxRulePublication", b =>
+            {
+                b.Property<string>("Id")
+                    .HasColumnType("text")
+                    .HasColumnName("id");
+
+                b.Property<DateTimeOffset?>("ApprovedAt")
+                    .HasColumnType("timestamp with time zone")
+                    .HasColumnName("approved_at");
+
+                b.Property<string>("ApprovedBy")
+                    .HasColumnType("text")
+                    .HasColumnName("approved_by");
+
+                b.Property<int>("Basis")
+                    .HasColumnType("integer")
+                    .HasColumnName("basis");
+
+                b.Property<string>("Code")
+                    .IsRequired()
+                    .HasColumnType("text")
+                    .HasColumnName("code");
+
+                b.Property<DateOnly>("EffectiveFrom")
+                    .HasColumnType("date")
+                    .HasColumnName("effective_from");
+
+                b.Property<DateOnly?>("EffectiveTo")
+                    .HasColumnType("date")
+                    .HasColumnName("effective_to");
+
+                b.Property<string>("ImpactJson")
+                    .HasColumnType("text")
+                    .HasColumnName("impact_json");
+
+                b.Property<string>("LegalEntityId")
+                    .IsRequired()
+                    .HasColumnType("text")
+                    .HasColumnName("legal_entity_id");
+
+                b.Property<string>("PreparedBy")
+                    .IsRequired()
+                    .HasColumnType("text")
+                    .HasColumnName("prepared_by");
+
+                b.Property<string>("PublishedRevisionId")
+                    .HasColumnType("text")
+                    .HasColumnName("published_revision_id");
+
+                b.Property<decimal>("RatePct")
+                    .HasColumnType("numeric")
+                    .HasColumnName("rate_pct");
+
+                b.Property<string>("Reason")
+                    .HasColumnType("text")
+                    .HasColumnName("reason");
+
+                b.Property<bool>("Recoverable")
+                    .HasColumnType("boolean")
+                    .HasColumnName("recoverable");
+
+                b.Property<int>("Status")
+                    .IsConcurrencyToken()
+                    .HasColumnType("integer")
+                    .HasColumnName("status");
+
+                b.Property<string>("TenantId")
+                    .IsRequired()
+                    .HasColumnType("text")
+                    .HasColumnName("tenant_id");
+
+                b.HasKey("Id");
+
+                b.HasIndex("TenantId", "LegalEntityId", "Code");
+
+                b.HasIndex("TenantId", "LegalEntityId", "Status");
+
+                b.ToTable("tax_rule_publications");
+            });
+
+        modelBuilder.Entity("Erp.Api.TaxWorkpaper", b =>
+            {
+                b.Property<string>("Id")
+                    .HasColumnType("text")
+                    .HasColumnName("id");
+
+                b.Property<string>("BoxesJson")
+                    .IsRequired()
+                    .HasColumnType("text")
+                    .HasColumnName("boxes_json");
+
+                b.Property<DateTimeOffset>("CreatedAt")
+                    .HasColumnType("timestamp with time zone")
+                    .HasColumnName("created_at");
+
+                b.Property<string>("CreatedBy")
+                    .IsRequired()
+                    .HasColumnType("text")
+                    .HasColumnName("created_by");
+
+                b.Property<string>("JurisdictionCode")
+                    .IsRequired()
+                    .HasColumnType("text")
+                    .HasColumnName("jurisdiction_code");
+
+                b.Property<string>("LegalEntityId")
+                    .IsRequired()
+                    .HasColumnType("text")
+                    .HasColumnName("legal_entity_id");
+
+                b.Property<string>("MappingId")
+                    .IsRequired()
+                    .HasColumnType("text")
+                    .HasColumnName("mapping_id");
+
+                b.Property<int>("MappingVersion")
+                    .HasColumnType("integer")
+                    .HasColumnName("mapping_version");
+
+                b.Property<string>("PeriodId")
+                    .IsRequired()
+                    .HasColumnType("text")
+                    .HasColumnName("period_id");
+
+                b.Property<int>("SourceCount")
+                    .HasColumnType("integer")
+                    .HasColumnName("source_count");
+
+                b.Property<string>("TenantId")
+                    .IsRequired()
+                    .HasColumnType("text")
+                    .HasColumnName("tenant_id");
+
+                b.Property<decimal>("Total")
+                    .HasColumnType("numeric")
+                    .HasColumnName("total");
+
+                b.HasKey("Id");
+
+                b.HasIndex("TenantId", "LegalEntityId");
+
+                b.HasIndex("TenantId", "LegalEntityId", "PeriodId");
+
+                b.ToTable("tax_workpapers");
+            });
+
         modelBuilder.Entity("Erp.Api.TimeCorrection", b =>
             {
                 b.Property<string>("Id")
@@ -12884,6 +13380,76 @@ partial class ErpDbContextModelSnapshot : ModelSnapshot
                 b.HasIndex("TenantId", "LegalEntityId", "OrderId");
 
                 b.ToTable("wip_transfers");
+            });
+
+        modelBuilder.Entity("Erp.Api.WithholdingLiability", b =>
+            {
+                b.Property<string>("Id")
+                    .HasColumnType("text")
+                    .HasColumnName("id");
+
+                b.Property<decimal>("Basis")
+                    .HasColumnType("numeric")
+                    .HasColumnName("basis");
+
+                b.Property<string>("CertificateRef")
+                    .IsRequired()
+                    .HasColumnType("text")
+                    .HasColumnName("certificate_ref");
+
+                b.Property<DateTimeOffset>("ComputedAt")
+                    .HasColumnType("timestamp with time zone")
+                    .HasColumnName("computed_at");
+
+                b.Property<string>("ComputedBy")
+                    .IsRequired()
+                    .HasColumnType("text")
+                    .HasColumnName("computed_by");
+
+                b.Property<string>("CounterpartyId")
+                    .IsRequired()
+                    .HasColumnType("text")
+                    .HasColumnName("counterparty_id");
+
+                b.Property<string>("JurisdictionCode")
+                    .IsRequired()
+                    .HasColumnType("text")
+                    .HasColumnName("jurisdiction_code");
+
+                b.Property<string>("LegalEntityId")
+                    .IsRequired()
+                    .HasColumnType("text")
+                    .HasColumnName("legal_entity_id");
+
+                b.Property<int>("Method")
+                    .HasColumnType("integer")
+                    .HasColumnName("method");
+
+                b.Property<string>("PaymentRef")
+                    .IsRequired()
+                    .HasColumnType("text")
+                    .HasColumnName("payment_ref");
+
+                b.Property<decimal>("RatePct")
+                    .HasColumnType("numeric")
+                    .HasColumnName("rate_pct");
+
+                b.Property<string>("TenantId")
+                    .IsRequired()
+                    .HasColumnType("text")
+                    .HasColumnName("tenant_id");
+
+                b.Property<decimal>("Withheld")
+                    .HasColumnType("numeric")
+                    .HasColumnName("withheld");
+
+                b.HasKey("Id");
+
+                b.HasIndex("TenantId", "LegalEntityId");
+
+                b.HasIndex("TenantId", "LegalEntityId", "PaymentRef");
+
+                b.ToTable("withholding_liabilities");
             });
 
         modelBuilder.Entity("Erp.Api.WorkCenter", b =>

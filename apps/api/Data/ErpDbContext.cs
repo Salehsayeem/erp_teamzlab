@@ -204,6 +204,16 @@ public class ErpDbContext(DbContextOptions<ErpDbContext> options) : DbContext(op
     // FINANCE-deep P1 (004/062/063): entity fiscal calendars + close-checklist tasks
     public DbSet<FiscalCalendar> FiscalCalendars => Set<FiscalCalendar>();
     public DbSet<CloseTask> CloseTasks => Set<CloseTask>();
+
+    // FINANCE-deep P2 tax (033/034/036/039/040/041/042)
+    public DbSet<TaxJurisdiction> TaxJurisdictions => Set<TaxJurisdiction>();
+    public DbSet<TaxProfile> TaxProfiles => Set<TaxProfile>();
+    public DbSet<TaxEvidence> TaxEvidences => Set<TaxEvidence>();
+    public DbSet<TaxRulePublication> TaxRulePublications => Set<TaxRulePublication>();
+    public DbSet<TaxReturnMapping> TaxReturnMappings => Set<TaxReturnMapping>();
+    public DbSet<TaxWorkpaper> TaxWorkpapers => Set<TaxWorkpaper>();
+    public DbSet<TaxRecoveryClassification> TaxRecoveryClassifications => Set<TaxRecoveryClassification>();
+    public DbSet<WithholdingLiability> WithholdingLiabilities => Set<WithholdingLiability>();
     public DbSet<User> Users => Set<User>();
     public DbSet<Role> Roles => Set<Role>();
     public DbSet<Membership> Memberships => Set<Membership>();
@@ -2286,6 +2296,77 @@ public class ErpDbContext(DbContextOptions<ErpDbContext> options) : DbContext(op
             // surfaces as 409 CLOSE_TASK_STATE_ERROR, never a silent overwrite of close evidence
             e.Property(x => x.Status).IsConcurrencyToken();
         });
+
+        // -------- FINANCE-deep P2 tax (tenant+entity on every table from day one) --------
+        mb.Entity<TaxJurisdiction>(e =>
+        {
+            e.ToTable("tax_jurisdictions");
+            e.HasKey(x => x.Id);
+            e.HasIndex(x => new { x.TenantId, x.LegalEntityId });
+            e.HasIndex(x => new { x.TenantId, x.LegalEntityId, x.Code }).IsUnique(); // TAX_JURISDICTION_EXISTS backstop
+            e.HasIndex(x => new { x.TenantId, x.LegalEntityId, x.Country }); // resolve scans (033)
+        });
+
+        mb.Entity<TaxProfile>(e =>
+        {
+            e.ToTable("tax_profiles");
+            e.HasKey(x => x.Id);
+            e.HasIndex(x => new { x.TenantId, x.LegalEntityId });
+            e.HasIndex(x => new { x.TenantId, x.LegalEntityId, x.JurisdictionCode }); // resolve scans (033)
+        });
+
+        mb.Entity<TaxEvidence>(e =>
+        {
+            e.ToTable("tax_evidences");
+            e.HasKey(x => x.Id);
+            e.HasIndex(x => new { x.TenantId, x.LegalEntityId });
+            e.HasIndex(x => new { x.TenantId, x.LegalEntityId, x.EvidenceRef }).IsUnique(); // resolve/lookup + no ambiguous refs
+            e.HasIndex(x => new { x.TenantId, x.LegalEntityId, x.CounterpartyId }); // scope validation (034 AC2)
+        });
+
+        mb.Entity<TaxRulePublication>(e =>
+        {
+            e.ToTable("tax_rule_publications");
+            e.HasKey(x => x.Id);
+            e.HasIndex(x => new { x.TenantId, x.LegalEntityId, x.Code }); // family history (042)
+            e.HasIndex(x => new { x.TenantId, x.LegalEntityId, x.Status });
+            // 042 (finance.md status+token rule): the Draft→Published flip is a token — a stale
+            // second approval updates ZERO rows and surfaces as 409 TAX_PUBLICATION_STATE_ERROR
+            e.Property(x => x.Status).IsConcurrencyToken();
+        });
+
+        mb.Entity<TaxReturnMapping>(e =>
+        {
+            e.ToTable("tax_return_mappings");
+            e.HasKey(x => x.Id);
+            e.HasIndex(x => new { x.TenantId, x.LegalEntityId });
+            // one version per (entity, jurisdiction) — Version++ on change, snapshots immutable
+            e.HasIndex(x => new { x.TenantId, x.LegalEntityId, x.JurisdictionCode, x.Version }).IsUnique();
+        });
+
+        mb.Entity<TaxWorkpaper>(e =>
+        {
+            e.ToTable("tax_workpapers");
+            e.HasKey(x => x.Id);
+            e.HasIndex(x => new { x.TenantId, x.LegalEntityId });
+            e.HasIndex(x => new { x.TenantId, x.LegalEntityId, x.PeriodId }); // list/reconciliation scans (036/041)
+        });
+
+        mb.Entity<TaxRecoveryClassification>(e =>
+        {
+            e.ToTable("tax_recovery_classifications");
+            e.HasKey(x => x.Id);
+            e.HasIndex(x => new { x.TenantId, x.LegalEntityId });
+            e.HasIndex(x => new { x.TenantId, x.LegalEntityId, x.JournalId }); // held-from-reporting scans (039)
+        });
+
+        mb.Entity<WithholdingLiability>(e =>
+        {
+            e.ToTable("withholding_liabilities");
+            e.HasKey(x => x.Id);
+            e.HasIndex(x => new { x.TenantId, x.LegalEntityId });
+            e.HasIndex(x => new { x.TenantId, x.LegalEntityId, x.PaymentRef }); // source-payment linkage (040 AC1)
+        });
     }
 
     private static void ConfigureAssets(ModelBuilder mb)
@@ -2460,12 +2541,18 @@ public class ErpDbContext(DbContextOptions<ErpDbContext> options) : DbContext(op
                      // start at 2 because FCAL-0001 (draft FY2027 4-4-5 demo) and CTK-0001
                      // (mandatory reconciliation task on the demo next-month period) are seeded
                      // rows — the same A-0001 convention.
-                     "fcal", "ctk" })
+                     "fcal", "ctk",
+                     // FINANCE-deep P2 (AddFinanceDeepP2): jurisdictions, profiles, evidences,
+                     // return mappings, withholding liabilities. doc_tjr starts at 3 because
+                     // TJR-0001 (BD) and TJR-0002 (XS test desk) are seeded rows — the same
+                     // A-0001 convention; the other four have no seeds.
+                     "tjr", "tpf", "tev", "trn", "whl" })
             mb.HasSequence<long>($"doc_{prefix}");
         mb.HasSequence<long>("doc_a", s => s.StartsAt(2));
         mb.HasSequence<long>("doc_fxr", s => s.StartsAt(3));
         mb.HasSequence<long>("doc_fcal", s => s.StartsAt(2));
         mb.HasSequence<long>("doc_ctk", s => s.StartsAt(2));
+        mb.HasSequence<long>("doc_tjr", s => s.StartsAt(3));
     }
 
     private static void SnakeCaseAllColumns(ModelBuilder mb)
@@ -2725,6 +2812,16 @@ public class ErpDbContext(DbContextOptions<ErpDbContext> options) : DbContext(op
 
         mb.Entity<UnitOfMeasure>().HasData(
             new UnitOfMeasure("UOM-SEED-EA", t, le, "EA", "Each", UomDimension.Count, 0, true, "system",
+                new DateTimeOffset(2026, 1, 1, 0, 0, 0, TimeSpan.Zero)));
+
+        // 033 (Q-F1 ratified): the minimal jurisdiction registry — BD (the seeded entity's own
+        // jurisdiction, facts-gated) plus one test desk. doc_tjr starts at 3 for these two rows.
+        mb.Entity<TaxJurisdiction>().HasData(
+            new TaxJurisdiction("TJR-0001", t, le, "BD", "Bangladesh (NBR)", "BD", TaxRoundingMethod.HalfUp,
+                new[] { "place_of_supply", "registration" }, false, "system",
+                new DateTimeOffset(2026, 1, 1, 0, 0, 0, TimeSpan.Zero)),
+            new TaxJurisdiction("TJR-0002", t, le, "XS", "Cross-border test desk", "XS", TaxRoundingMethod.HalfEven,
+                Array.Empty<string>(), true, "system",
                 new DateTimeOffset(2026, 1, 1, 0, 0, 0, TimeSpan.Zero)));
     }
 }

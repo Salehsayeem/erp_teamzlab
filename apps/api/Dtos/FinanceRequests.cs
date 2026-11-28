@@ -58,3 +58,43 @@ public record CompleteCloseTaskRequest(string? EvidenceRef, string? WaiverReason
 
 // 062 AC3: N/A carries a reason; the row is retained, never silently removed
 public record NaCloseTaskRequest(string Reason);
+
+// --- FINANCE-deep P2 tax (033/034/036/039/040/041/042) ---
+
+// 033: minimal jurisdiction registry (Q-F1) — required facts + evidence policy are profile attrs
+public record CreateTaxJurisdictionRequest(string Code, string Name, string Country,
+    TaxRoundingMethod RoundingMethod = TaxRoundingMethod.HalfUp, string[]? RequiredFacts = null,
+    bool? AllowProvisionalEvidence = null);
+
+// 033: an explicit jurisdiction + treatment + rule reference — resolution never falls back
+public record CreateTaxProfileRequest(string JurisdictionCode, string Name, TaxTreatment Treatment,
+    string TaxCodeCode, decimal? WithholdingRatePct = null);
+
+// 033/034: resolve a transaction's profile from business facts; Zero/Exempt treatments gate on
+// evidence (expiry + counterparty scope on the test date) with an explicit provisional-hold path
+public record ResolveTaxProfileRequest(string Country, Dictionary<string, string>? Facts = null,
+    TaxTreatment? Treatment = null, string? CounterpartyId = null, DateOnly? TestDate = null,
+    string? EvidenceRef = null, bool? ProvisionalHold = null);
+
+// 034: certificate registry — expiry/scope validation happens against a transaction at resolve
+public record CreateTaxEvidenceRequest(TaxEvidenceKind Kind, string JurisdictionCode, string CounterpartyId,
+    string Reason, string EvidenceRef, DateOnly ValidFrom, DateOnly ValidTo);
+
+// 042: a controlled rule change drafted against a code family ({id} anchors the family);
+// publication materializes a Version++ revision from EffectiveFrom on approval
+public record DraftTaxPublicationRequest(decimal RatePct, TaxBasis Basis, bool Recoverable,
+    DateOnly? EffectiveFrom = null, DateOnly? EffectiveTo = null, string? Reason = null);
+
+// 036: a versioned mapping of tax code families to return boxes; direction is output|input
+public record TaxReturnBoxInput(string Box, string TaxCodeCode, string Direction);
+public record CreateTaxReturnMappingRequest(string JurisdictionCode, IReadOnlyList<TaxReturnBoxInput> Boxes);
+
+public record CreateTaxWorkpaperRequest(string MappingId);
+
+// 039: one recovery decision per posted source line; recoverable + nonrecoverable == source
+public record CreateRecoveryClassificationRequest(string JournalId, int LineIndex, decimal RecoverablePct,
+    string? Reason = null);
+
+// 040 (Q-F9 ratified): per-transaction withholding compute with certificate gating
+public record CreateWithholdingRequest(string PaymentRef, string JurisdictionCode, string CounterpartyId,
+    decimal Basis, DateOnly TestDate, string? CertificateRef = null);

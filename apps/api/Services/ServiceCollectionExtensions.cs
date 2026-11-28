@@ -136,6 +136,9 @@ public static class ServiceCollectionExtensions
         // FINANCE-deep P1 — fiscal calendars (004) + close checklists/gate (062/063)
         services.AddScoped<IFiscalCalendarService, FiscalCalendarService>();
         services.AddScoped<ICloseService, CloseService>();
+        // FINANCE-deep P2 — tax engine (033/034/036/039/040/041/042; publications ride the
+        // landed TaxCodeService machinery through the shared ITaxCodeRepository)
+        services.AddScoped<ITaxProfileService, TaxProfileService>();
         return services;
     }
 }

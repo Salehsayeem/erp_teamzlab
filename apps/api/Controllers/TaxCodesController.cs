@@ -37,3 +37,55 @@ public sealed class TaxCodesController(ITaxCodeService taxCodes) : ControllerBas
         return code is not null ? (Envelope.FailBody(code, error!), ErrorStatus.StatusFor(code)) : (Envelope.OkBody(taxCode!), 201);
     });
 }
+
+// FINANCE-deep P2 (042): controlled rule publication over a code family — {id} anchors the
+// family. Drafts carry the revision payload and apply to nothing until approved+published
+// (maker-checked: approver ≠ preparer, tax:publish); publishing materializes the landed
+// Version++ revision and stores the impact preview over open documents; history is never
+// rewritten. The impact preview is also directly readable for a draft.
+[ApiController]
+[Route("api/v1/tax-codes/{id}")]
+public sealed class TaxRulePublicationsController(ITaxCodeRepository taxCodes, ITaxProfileService tax) : ControllerBase
+{
+    [HttpGet("impact-preview")]
+    public IResult ImpactPreview(string id, DateOnly effectiveFrom)
+    {
+        var u = CurrentUser.From(HttpContext);
+        if (!u.Has("tax:read")) return Envelope.Fail("FORBIDDEN", "tax:read permission required.", 403);
+        var anchor = taxCodes.Find(id);
+        if (anchor is null) return Envelope.Fail("TAX_CODE_NOT_FOUND", $"Tax code {id} does not exist.", 404);
+        var (preview, code, error) = tax.ImpactPreview(anchor.Code, effectiveFrom == default ? DateOnly.FromDateTime(DateTime.UtcNow) : effectiveFrom);
+        return code is null ? Envelope.Ok(preview) : Envelope.Fail(code, error!, ErrorStatus.StatusFor(code));
+    }
+
+    [HttpGet("publications")]
+    public IResult List(string id)
+    {
+        var u = CurrentUser.From(HttpContext);
+        if (!u.Has("tax:read")) return Envelope.Fail("FORBIDDEN", "tax:read permission required.", 403);
+        var anchor = taxCodes.Find(id);
+        if (anchor is null) return Envelope.Fail("TAX_CODE_NOT_FOUND", $"Tax code {id} does not exist.", 404);
+        return Envelope.Ok<object>(tax.ListPublications(anchor.Code));
+    }
+
+    [HttpPost("publications")]
+    public IResult Draft(string id, DraftTaxPublicationRequest request) => Idem.Wrap(HttpContext, request, () =>
+    {
+        var u = CurrentUser.From(HttpContext);
+        if (!u.Has("tax:write")) return (Envelope.FailBody("FORBIDDEN", "tax:write permission required."), 403);
+        var (publication, code, error) = tax.DraftPublication(u, id, request);
+        return code is not null ? (Envelope.FailBody(code, error!), ErrorStatus.StatusFor(code)) : (Envelope.OkBody(publication!), 201);
+    });
+
+    // approval = publish: the approver (≠ preparer, tax:publish) materializes the revision and
+    // the impact preview in one commit
+    [HttpPost("publications/{pubId}/approvals")]
+    public IResult Approve(string id, string pubId) => Idem.Wrap(HttpContext, null, () =>
+    {
+        var u = CurrentUser.From(HttpContext);
+        if (!u.Has("tax:publish")) return (Envelope.FailBody("FORBIDDEN", "tax:publish permission required."), 403);
+        var (published, code, error) = tax.ApprovePublication(u, pubId);
+        return code is not null ? (Envelope.FailBody(code, error!), ErrorStatus.StatusFor(code)) : (Envelope.OkBody(published!), 200);
+    });
+}
+
