@@ -97,7 +97,11 @@ public sealed class ApInvoiceService(
         // instead of N unflagged rows.
         var lockKey = $"{ec.TenantId}:{ec.EntityId}:cap:{request.SupplierId}:{request.SupplierDocumentNo.Trim()}:" +
             $"{currency.Code}:{amountNet}:{invoiceDate:yyyyMMdd}";
-        using var tx = db.Database.BeginTransaction();
+        // join Idem.Wrap's transaction when it opened one (nested BeginTransaction throws
+        // "connection already in a transaction" — every UI capture sends a key); the M7 advisory
+        // lock stays inside that ONE transaction either way (same shape as ReceiptService.Receive)
+        var ownsTx = db.Database.CurrentTransaction is null;
+        using var tx = ownsTx ? db.Database.BeginTransaction() : null;
         db.Database.ExecuteSql($"SELECT pg_advisory_xact_lock(hashtext({lockKey})::bigint)");
         var prior = Scoped<SupplierInvoice>().FirstOrDefault(i => i.SupplierId == request.SupplierId
             && i.SupplierDocumentNo == request.SupplierDocumentNo.Trim()
@@ -124,7 +128,7 @@ public sealed class ApInvoiceService(
         try
         {
             db.SaveChanges();
-            tx.Commit(); // releases the duplicate-key advisory lock
+            if (ownsTx) tx!.Commit(); // releases the duplicate-key advisory lock; keyed requests commit in Idem.Wrap
         }
         catch (DbUpdateException ex) when (ex.InnerException is Npgsql.PostgresException { SqlState: "23505" })
         {
