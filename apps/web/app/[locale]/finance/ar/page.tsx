@@ -64,26 +64,6 @@ export default function ArCorrectionsPage() {
       (acc, [key, value]) => acc.replaceAll(`{${key}}`, value), template);
   }
 
-  async function submitNote() {
-    if (!token) return;
-    setFormError(null);
-    const amount = form.amount.trim() === "" ? undefined : Number(form.amount);
-    if (!form.invoiceId || !reason.trim() || (amount !== undefined && (!Number.isFinite(amount) || amount <= 0))) {
-      setFormError(f.invalidInput);
-      return;
-    }
-    setBusy(true);
-    const res = await createCreditNote(token, form.invoiceId, {
-      reason: reason.trim(),
-      ...(amount !== undefined ? { amount } : {}),
-    });
-    setBusy(false);
-    if (!res.ok) { setBanner(res.code === "NETWORK" ? t.common.networkError : `${f.actionFailed}: ${res.message}`); return; }
-    setForm({ invoiceId: "", amount: "" });
-    setReason("");
-    await load();
-  }
-
   async function runConfirm() {
     if (!token || !confirm) return;
     setConfirmBusy(true);
