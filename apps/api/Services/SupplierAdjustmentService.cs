@@ -60,17 +60,25 @@ public sealed class SupplierAdjustmentService(
         var (guardCode, guardMsg) = FinanceGuards.EnsurePeriodOpen(db, ec, DateOnly.FromDateTime(DateTime.UtcNow));
         if (guardCode is not null) return (null, guardCode, guardMsg);
 
+        // M7 backstop: serialize approvals per invoice behind a transaction-scoped advisory lock,
+        // then read the balance INSIDE it — two concurrent approvals can no longer both clamp
+        // against the full remaining balance and jointly over-apply.
+        using var tx = db.Database.BeginTransaction();
+        db.Database.ExecuteSql($"SELECT pg_advisory_xact_lock(hashtext({LockKey($"adj:{invoice.Id}")})::bigint)");
+
         // 026 AC1: the credit applies only up to the REMAINING invoice balance; the excess is
         // retained as unapplied on the document (never silently discarded). Debits increase the
-        // payable and always apply in full.
+        // payable and always apply in full. O-8: applied rounds here (AwayFromZero per
+        // ERP-FINANCE-010) so the journal carries exactly the Round(applied,2)+tax the AP recon
+        // expects — an unrounded leg used to mislabel its own control line as a mismatch.
         var credits = Scoped<SupplierAdjustment>()
             .Where(a => a.InvoiceId == invoice.Id && a.Status == SupplierAdjustmentStatus.Approved).ToList();
         var appliedCredits = credits.Where(a => a.Kind == SupplierAdjustmentKind.Credit).Sum(a => a.AppliedAmount);
         var appliedDebits = credits.Where(a => a.Kind == SupplierAdjustmentKind.Debit).Sum(a => a.AppliedAmount);
         var remaining = invoice.AmountTotal - appliedCredits + appliedDebits;
-        var applied = adjustment.Kind == SupplierAdjustmentKind.Credit
+        var applied = decimal.Round(adjustment.Kind == SupplierAdjustmentKind.Credit
             ? Math.Min(adjustment.Amount, Math.Max(0m, remaining))
-            : adjustment.Amount;
+            : adjustment.Amount, 2, MidpointRounding.AwayFromZero);
         var unapplied = decimal.Round(adjustment.Amount - applied, 2);
 
         // tax components follow the invoice's resolved rule at its tax point (026 linked components)
@@ -85,18 +93,26 @@ public sealed class SupplierAdjustmentService(
             taxAmount = TaxMath.Component(applied, revision.RatePct, method);
         }
 
+        // O-7/M16': every line is stamped with the parent invoice's currency — the GL labels
+        // unmarked lines BDT, so an unstamped 2100 leg mislabels a non-BDT payable in AP recon.
         var journalLines = adjustment.Kind == SupplierAdjustmentKind.Credit
             ? new List<JournalLine>
             {
-                new(ApAccount, accounts.FindByCode(ApAccount)!.Name, applied + taxAmount, 0m, taxCodeId, taxAmount),
-                new(InputVatAccount, accounts.FindByCode(InputVatAccount)!.Name, 0m, taxAmount, taxCodeId, -taxAmount),
-                new(invoice.Lines[0].AccountCode, accounts.FindByCode(invoice.Lines[0].AccountCode)!.Name, 0m, applied, taxCodeId, -taxAmount),
+                new(ApAccount, accounts.FindByCode(ApAccount)!.Name, applied + taxAmount, 0m, taxCodeId, taxAmount,
+                    invoice.Currency),
+                new(InputVatAccount, accounts.FindByCode(InputVatAccount)!.Name, 0m, taxAmount, taxCodeId, -taxAmount,
+                    invoice.Currency),
+                new(invoice.Lines[0].AccountCode, accounts.FindByCode(invoice.Lines[0].AccountCode)!.Name, 0m, applied,
+                    taxCodeId, -taxAmount, invoice.Currency),
             }
             : new List<JournalLine>
             {
-                new(invoice.Lines[0].AccountCode, accounts.FindByCode(invoice.Lines[0].AccountCode)!.Name, applied, 0m, taxCodeId, taxAmount),
-                new(InputVatAccount, accounts.FindByCode(InputVatAccount)!.Name, taxAmount, 0m, taxCodeId, taxAmount),
-                new(ApAccount, accounts.FindByCode(ApAccount)!.Name, 0m, applied + taxAmount, taxCodeId, taxAmount),
+                new(invoice.Lines[0].AccountCode, accounts.FindByCode(invoice.Lines[0].AccountCode)!.Name, applied, 0m,
+                    taxCodeId, taxAmount, invoice.Currency),
+                new(InputVatAccount, accounts.FindByCode(InputVatAccount)!.Name, taxAmount, 0m, taxCodeId, taxAmount,
+                    invoice.Currency),
+                new(ApAccount, accounts.FindByCode(ApAccount)!.Name, 0m, applied + taxAmount, taxCodeId, taxAmount,
+                    invoice.Currency),
             };
         var journal = new Journal(numbers.Next("J"), ec.TenantId, ec.EntityId, JournalStatus.Posted,
             $"Supplier adjustment {adjustment.Id} {adjustment.Kind} on invoice {invoice.Id}",
@@ -121,6 +137,7 @@ public sealed class SupplierAdjustmentService(
         try
         {
             db.SaveChanges(); // adjustment flip + journal + audit in ONE write
+            tx.Commit(); // releases the per-invoice advisory lock
         }
         catch (DbUpdateConcurrencyException)
         {
@@ -129,6 +146,9 @@ public sealed class SupplierAdjustmentService(
         }
         return (approvedAdjustment, null, null);
     }
+
+    // tenant+entity-scoped advisory-lock key (M7): identical keys serialize, distinct keys never
+    private string LockKey(string scope) => $"{ec.TenantId}:{ec.EntityId}:{scope}";
 
     private IQueryable<T> Scoped<T>() where T : class => db.Set<T>().Where(t =>
         EF.Property<string>(t, "TenantId") == ec.TenantId && EF.Property<string>(t, "LegalEntityId") == ec.EntityId);

@@ -90,7 +90,15 @@ public sealed class ApInvoiceService(
 
         // 022: the duplicate key (supplier/document/currency/amount/date, entity-scoped) is
         // checked BEFORE approval — the duplicate is still captured and surfaced with the
-        // prior-invoice link, and approval stays blocked until a documented override
+        // prior-invoice link, and approval stays blocked until a documented override.
+        // M7 backstop: identical keys serialize behind a transaction-scoped advisory lock and
+        // the prior is re-read inside it, so concurrent identical captures resolve exactly like
+        // the sequential flow (one unflagged winner, flagged duplicates with the prior link)
+        // instead of N unflagged rows.
+        var lockKey = $"{ec.TenantId}:{ec.EntityId}:cap:{request.SupplierId}:{request.SupplierDocumentNo.Trim()}:" +
+            $"{currency.Code}:{amountNet}:{invoiceDate:yyyyMMdd}";
+        using var tx = db.Database.BeginTransaction();
+        db.Database.ExecuteSql($"SELECT pg_advisory_xact_lock(hashtext({lockKey})::bigint)");
         var prior = Scoped<SupplierInvoice>().FirstOrDefault(i => i.SupplierId == request.SupplierId
             && i.SupplierDocumentNo == request.SupplierDocumentNo.Trim()
             && i.Currency == currency.Code && i.AmountNet == amountNet && i.InvoiceDate == invoiceDate);
@@ -102,6 +110,13 @@ public sealed class ApInvoiceService(
             user.Id, DateTimeOffset.UtcNow);
         invoice.Lines = lines;
         db.SupplierInvoices.Add(invoice);
+        // M2: stamp the owned-line shadow tenancy columns on the new rows
+        foreach (var line in db.ChangeTracker.Entries<SupplierInvoiceLine>())
+            if (line.State == EntityState.Added)
+            {
+                line.Property("TenantId").CurrentValue = ec.TenantId;
+                line.Property("LegalEntityId").CurrentValue = ec.EntityId;
+            }
         audit.Log(user, "create", "supplier_invoice", invoice.Id,
             prior is null
                 ? $"Supplier invoice {invoice.Id} captured from {supplier.Name}: {invoice.Currency} {amountNet:0.00}, {lines.Count} line(s), tax {taxResolution}."
@@ -109,6 +124,7 @@ public sealed class ApInvoiceService(
         try
         {
             db.SaveChanges();
+            tx.Commit(); // releases the duplicate-key advisory lock
         }
         catch (DbUpdateException ex) when (ex.InnerException is Npgsql.PostgresException { SqlState: "23505" })
         {
@@ -334,20 +350,24 @@ public sealed class ApInvoiceService(
         var (guardCode, guardMsg) = FinanceGuards.EnsurePeriodOpen(db, ec, invoice.InvoiceDate);
         if (guardCode is not null) return (null, guardCode, guardMsg);
 
+        // O-7/M16': lines carry the invoice currency — the GL labels unmarked lines BDT, so an
+        // unstamped 2100 credit mislabels a non-BDT payable in AP recon
         var journalLines = new List<JournalLine>();
         foreach (var line in invoice.Lines)
         {
             var account = accounts.FindByCode(line.AccountCode)!;
             var lineTax = taxCodeId is null ? 0m : TaxMath.Component(line.Amount, rate, method);
-            journalLines.Add(new JournalLine(line.AccountCode, account.Name, line.Amount, 0m, taxCodeId, lineTax));
+            journalLines.Add(new JournalLine(line.AccountCode, account.Name, line.Amount, 0m, taxCodeId, lineTax,
+                invoice.Currency));
         }
         if (taxAmount > 0m)
         {
             var inputVat = accounts.FindByCode(InputVatAccount)!;
-            journalLines.Add(new JournalLine(InputVatAccount, inputVat.Name, taxAmount, 0m, taxCodeId, taxAmount));
+            journalLines.Add(new JournalLine(InputVatAccount, inputVat.Name, taxAmount, 0m, taxCodeId, taxAmount,
+                invoice.Currency));
         }
         var ap = accounts.FindByCode(ApAccount)!;
-        journalLines.Add(new JournalLine(ApAccount, ap.Name, 0m, total));
+        journalLines.Add(new JournalLine(ApAccount, ap.Name, 0m, total, Currency: invoice.Currency));
 
         var journal = new Journal(numbers.Next("J"), ec.TenantId, ec.EntityId, JournalStatus.Posted,
             $"AP invoice {invoice.Id} {invoice.SupplierDocumentNo}", journalLines, DateTimeOffset.UtcNow, user.Id,
