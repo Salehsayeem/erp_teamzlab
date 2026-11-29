@@ -443,6 +443,24 @@ public class AssetsDeepP1Tests : IClassFixture<TestApiFactory>
         Assert.Equal("FORBIDDEN", (await Json(approve)).GetProperty("error").GetProperty("code").GetString());
     }
 
+    // Q-A1 cap (fix round 1): exactly ONE corporate-basis book may exist — the seeded register
+    // book. A second corporate book's run would double-write the landed register columns
+    // (FixedAsset.AccumulatedDepreciation feeds impairment carrying, disposal gain/loss and
+    // register bookValue), so the cap is enforced at the boundary. Tax books stay unlimited.
+    [Fact]
+    public async Task Second_Corporate_Book_Rejected_Tax_Books_Unlimited()
+    {
+        var dup = await PostAsync("/api/v1/asset-books",
+            new { code = $"CORPDUP{_run}", name = "Second corporate", currency = "BDT", basis = "corporate" }, Checker);
+        Assert.Equal(HttpStatusCode.BadRequest, dup.StatusCode);
+        Assert.Equal("VALIDATION_ERROR", (await Json(dup)).GetProperty("error").GetProperty("code").GetString());
+
+        // Q-A1's second slot stays open: another tax book is fine
+        var tax2 = await PostAsync("/api/v1/asset-books",
+            new { code = $"TAX2{_run}", name = "Second tax book", currency = "BDT", basis = "tax" }, Checker);
+        Assert.Equal(HttpStatusCode.Created, tax2.StatusCode);
+    }
+
     // 042/046 AC2 edge: book creation validates code/basis, and policy versions must be
     // compatible (method params) and append-only in time (no overlaps or backdated versions).
     [Fact]
