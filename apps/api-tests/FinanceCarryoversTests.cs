@@ -642,7 +642,7 @@ public class FinanceCarryoversTests : IClassFixture<TestApiFactory>
         var supplier = await CreateSupplier("o1");
         PlantPo("PO-CO-O1-1", supplier, "SKU-CO-O1", 10m, 5m, withReceipt: false);
         var inv = await Capture(supplier, "DOC-CO-O1-1", date,
-            new[] { InvLine("SKU-CO-O1", 20m, 5m) }, poId: "PO-CO-O1-1");
+            new[] { InvLine("SKU-CO-O1", 10m, 5m) }, poId: "PO-CO-O1-1");
         var invId = inv.GetProperty("id").GetString()!;
 
         // initial match: nothing received yet → the zero-receipt hold
@@ -652,7 +652,7 @@ public class FinanceCarryoversTests : IClassFixture<TestApiFactory>
         Assert.Equal("OnHold", stored.GetProperty("data").GetProperty("status").GetString());
 
         // goods arrive after capture; the re-match picks them up
-        PlantPoReceipt("PO-CO-O1-1-R2", "PO-CO-O1-1", "SKU-CO-O1", 20m);
+        PlantPoReceipt("PO-CO-O1-1-R2", "PO-CO-O1-1", "SKU-CO-O1", 10m);
         var rematch = await PostAsync($"/api/v1/supplier-invoices/{invId}/rematches", new { }, Fin);
         Assert.Equal(HttpStatusCode.OK, rematch.StatusCode); // RED: endpoint does not exist (404)
         var rematchBody = await Json(rematch);
@@ -699,11 +699,11 @@ public class FinanceCarryoversTests : IClassFixture<TestApiFactory>
 
     // plant a RECEIVED purchase order (+ optional receipt) raw — the PO approval flow is PROC-owned
     private void PlantPo(string poId, string supplierId, string sku, decimal qty, decimal price,
-        bool withReceipt = true)
+        bool withReceipt = true, string currency = "BDT")
     {
         using var db = new ErpDbContext(DbOptions);
         var po = new Erp.Api.PurchaseOrder(poId, "T-001", "LE-001", supplierId, Erp.Api.PoStatus.Received,
-            Fin, DateTimeOffset.UtcNow);
+            Fin, DateTimeOffset.UtcNow, Currency: currency);
         po.Lines.Add(new Erp.Api.PoLine($"{poId}-L1", sku, $"{sku} probe item", qty, price));
         db.PurchaseOrders.Add(po);
         if (withReceipt)

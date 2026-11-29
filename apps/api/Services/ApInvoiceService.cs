@@ -222,6 +222,54 @@ public sealed class ApInvoiceService(
         return (match, null, null);
     }
 
+    // O-1 (ruled): the re-match path — goods that landed after capture re-run the two-way match,
+    // clearing or refreshing the hold and the stored match row (same deterministic PK, updated
+    // in place). Blocked once the invoice feeds an open payment proposal — the batch's item
+    // amounts are approval evidence; amend/revalidate that batch instead. Audited like the
+    // first match; idempotent: a retry recomputes the same state.
+    public (object? match, string? code, string? message) Rematch(CurrentUser user, string invoiceId,
+        MatchSupplierInvoiceRequest request)
+    {
+        var invoice = Scoped<SupplierInvoice>().FirstOrDefault(i => i.Id == invoiceId);
+        if (invoice is null) return (null, "AP_INVOICE_NOT_FOUND", $"Supplier invoice {invoiceId} does not exist.");
+        if (Scoped<PaymentProposal>().Any(p =>
+                (p.Status == PaymentProposalStatus.Proposed || p.Status == PaymentProposalStatus.Approved)
+                && p.Items.Any(i => i.InvoiceId == invoiceId)))
+            return (null, "AP_INVOICE_STATE_ERROR",
+                $"Invoice {invoiceId} is itemized in an open payment proposal; amend/revalidate that batch instead of re-matching.");
+        if (invoice.Status is not (SupplierInvoiceStatus.Captured or SupplierInvoiceStatus.Matched
+                or SupplierInvoiceStatus.OnHold))
+            return (null, "AP_INVOICE_STATE_ERROR",
+                $"Invoice {invoiceId} is {invoice.Status}; only a captured, matched or held invoice can re-match.");
+        if (invoice.PoId is null)
+            return (null, "AP_MATCH_SOURCE_MISSING", "A non-PO invoice has no procurement balances to match against (020 edge).");
+
+        var po = db.PurchaseOrders.Include(p => p.Lines)
+            .FirstOrDefault(p => p.Id == invoice.PoId && p.TenantId == ec.TenantId && p.LegalEntityId == ec.EntityId);
+        if (po is null)
+            return (null, "AP_MATCH_SOURCE_MISSING", $"Purchase order {invoice.PoId} does not exist.");
+
+        var qtyTolerance = request.QtyTolerancePct ?? DefaultQtyTolerancePct;
+        var priceTolerance = request.PriceTolerancePct ?? DefaultPriceTolerancePct;
+        var (result, holdReason, qtyInvoiced, qtyOrdered, qtyAccepted, priceVariance) =
+            EvaluateMatch(invoice, po, invoice.Currency, qtyTolerance, priceTolerance);
+
+        var match = new InvoiceMatch($"{invoiceId}:MATCH", ec.TenantId, ec.EntityId, invoiceId, po.Id,
+            qtyOrdered, qtyAccepted, qtyInvoiced, qtyTolerance, priceVariance, priceTolerance, result,
+            holdReason, user.Id, DateTimeOffset.UtcNow);
+        var prior = Scoped<InvoiceMatch>().FirstOrDefault(m => m.InvoiceId == invoiceId);
+        if (prior is null) db.InvoiceMatches.Add(match);
+        else db.InvoiceMatches.Entry(prior).CurrentValues.SetValues(match); // re-issue the same deterministic PK
+        var matchStatus = result == InvoiceMatchResult.Matched ? SupplierInvoiceStatus.Matched : SupplierInvoiceStatus.OnHold;
+        db.SupplierInvoices.Entry(invoice).CurrentValues.SetValues(invoice with { Status = matchStatus, HoldReason = holdReason });
+        audit.Log(user, "rematch", "supplier_invoice", invoiceId,
+            result == InvoiceMatchResult.Matched
+                ? $"Invoice {invoiceId} re-matched two-way against {po.Id}: qty {qtyInvoiced:0.##}/{qtyAccepted:0.##} and price variance {priceVariance:0.##}% inside tolerances ({qtyTolerance:0.##}%/{priceTolerance:0.##}%) — hold cleared (O-1 re-match)."
+                : $"Invoice {invoiceId} re-matched two-way against {po.Id}: still held — {holdReason} (O-1 re-match).");
+        db.SaveChanges();
+        return (match, null, null);
+    }
+
     private (InvoiceMatchResult result, string? holdReason, decimal qtyInvoiced, decimal qtyOrdered,
         decimal qtyAccepted, decimal priceVariance) EvaluateMatch(
         SupplierInvoice invoice, PurchaseOrder po, string invoiceCurrency, decimal qtyTolerance, decimal priceTolerance)
