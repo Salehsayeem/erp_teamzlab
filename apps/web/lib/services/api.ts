@@ -69,6 +69,9 @@ const GENERIC_DICT_CODES = new Set([
   "JOURNAL_APPROVAL_ERROR",
   "AP_INVOICE_STATE_ERROR",
   "AP_MATCH_SOURCE_MISSING",
+  // the asset state line is generic too — the API carries the specific reason (e.g. the
+  // past-effective reassessment's prior-period-adjustment ruling) and it must win
+  "ASSET_STATE_ERROR",
 ]);
 
 export async function apiFetch<T>(path: string, opts: ApiOptions = {}): Promise<ApiResult<T>> {

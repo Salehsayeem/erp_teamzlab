@@ -99,6 +99,7 @@ export const en = {
       finance: "Finance officer",
       financeChecker: "Finance checker",
       assets: "Assets officer",
+      assetsChecker: "Assets checker",
       sales: "Sales officer",
       hr: "HR officer",
       mfg: "Manufacturing officer",
@@ -209,6 +210,7 @@ export const en = {
     empty: "No journals yet.",
     loadFailed: "Could not load journals.",
     actionFailed: "Could not reverse journal.",
+    reversed: "Reversal of {id} posted as {reversal}.",
   },
   inventory: {
     overview: {
@@ -4324,6 +4326,7 @@ export const en = {
       loadFailed: "Could not load the payment boards.",
       actionFailed: "The change was not saved.",
       invalidInput: "Check the bank account.",
+      released: "Batch {id} released to the provider.",
       statuses: { Proposed: "Proposed", Approved: "Approved", Invalidated: "Invalidated", Released: "Released" },
       outcomes: { Submitted: "Submitted", Accepted: "Accepted", Rejected: "Rejected", Settled: "Settled", Returned: "Returned", Unknown: "Unknown" },
       cancel: "Cancel",
@@ -4530,6 +4533,11 @@ export const en = {
   // ASSETS-deep wave namespace (P1: register, depreciation runs, books) — disjoint from the
   // existing top-level keys; later slices add counts/recon/projects/billing/service subnamespaces
   assets: {
+    // closed enum labels from the API (AssetStatus / book basis / policy method) — display
+    // only; forms keep posting the raw enum values
+    status: { Cip: "Under construction (CIP)", Draft: "Draft", Active: "Active", Disposed: "Disposed" },
+    basis: { corporate: "Corporate", tax: "Tax" },
+    method: { StraightLine: "Straight line", ReducingBalance: "Reducing balance" },
     register: {
       title: "Fixed-asset register",
       subtitle: "Assets with per-book values, schedules and maker-checked events (ERP-ASSETS-041..048).",
@@ -4538,6 +4546,10 @@ export const en = {
       empty: "No assets yet — create the first one below.",
       createTitle: "Create asset (draft)",
       submit: "Create asset",
+      validation: {
+        requiredFields: "Fill in tag, name and category.",
+        costInvalid: "Cost must be a number greater than zero.",
+      },
       fields: {
         tag: "Tag",
         serial: "Serial",
@@ -4555,6 +4567,7 @@ export const en = {
         bookValue: "Book value",
         status: "Status",
         open: "Detail",
+        createdAt: "Created",
       },
       detail: {
         overview: "Overview",
@@ -4588,6 +4601,16 @@ export const en = {
         pending: "Pending reassessments",
         noEvents: "No events yet.",
         scheduleEmpty: "No schedule lines for this book yet.",
+        scheduleLoadFailed: "Could not load the schedule for this book.",
+        proposed: "Proposed {id} — pending checker approval.",
+        approvedEvent: "Event {id} approved — journal {journal} posted.",
+        confirmApproveEvent: "Approve this pending event? Approval posts its journal and applies the change to the asset.",
+        titles: {
+          capitalize: "Confirm capitalize",
+          transfer: "Confirm transfer",
+          impair: "Confirm impairment",
+          dispose: "Confirm disposal",
+        },
         period: "Period",
         basis: "Basis",
         version: "Method version",
@@ -4642,6 +4665,8 @@ export const en = {
       fixturesNote:
         "Ruling Q-A1: corporate + tax books, straight-line or reducing-balance methods with append-only effective-dated versions (units-of-production deferred). Golden fixtures: SL 10.00 over 3 months → 3.33 + 3.33 + 3.34; reducing balance 10%/month on 1,000 with 10% residual → 900 depreciable basis.",
       empty: "No books configured.",
+      bookCreated: "Book {code} created.",
+      policyAdded: "Policy version added to {code}.",
       columns: {
         code: "Code",
         name: "Name",

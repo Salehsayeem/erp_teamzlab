@@ -88,6 +88,7 @@ export default function PaymentsPage() {
     if (!res.ok) { setBanner(`${f.actionFailed}: ${res.message}`); return; }
     // review minor 2: the next release modal opens clean, not preselected with the stale outcome
     setOutcome("");
+    if (kind === "release") setBanner(f.released.replace("{id}", res.data.id));
     await load();
   }
 

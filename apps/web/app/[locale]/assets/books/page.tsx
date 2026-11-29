@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState } from "react";
 import { useParams } from "next/navigation";
 import { getDictionary, isLocale, type Locale } from "@/lib/i18n";
 import { fetchBooks, createBook, addBookPolicy, type AssetBook } from "@/lib/services/assets";
+import { fmtDay, fmtNumber } from "@/lib/format";
 import { useAuth } from "@/hooks/useAuth";
 import {
   Badge, Button, EmptyState, ErrorState, Input, LoadingSkeleton, Select, Table,
@@ -27,6 +28,10 @@ export default function AssetBooksPage() {
   const [form, setForm] = useState({ code: "", name: "", currency: "BDT", basis: "tax" }); // corporate slot is taken by the seeded register book (Q-A1 cap)
   const [policy, setPolicy] = useState({ bookCode: "", method: "StraightLine", lifeMonths: "", rate: "", residualRate: "0", effectiveFrom: "" });
 
+  // closed enum labels route through the dict (bn leak fix); unknown values render raw
+  const basisLabel = (basis: string) => (t.assets.basis as Record<string, string>)[basis] ?? basis;
+  const methodLabel = (m: string) => (t.assets.method as Record<string, string>)[m] ?? m;
+
   const load = useCallback(async () => {
     if (!token) return;
     setPhase("loading");
@@ -45,6 +50,8 @@ export default function AssetBooksPage() {
     }, `ABK-${crypto.randomUUID()}`);
     setBusy(false);
     if (!res.ok) { setBanner(res.code === "NETWORK" ? t.common.networkError : `${b.submit}: ${res.message}`); return; }
+    // success clears any stale error banner (finding 12) and confirms the change (finding 13)
+    setBanner(b.bookCreated.replace("{code}", form.code.trim().toUpperCase()));
     setForm({ code: "", name: "", currency: "BDT", basis: form.basis });
     await load();
   }
@@ -66,6 +73,8 @@ export default function AssetBooksPage() {
     }, `ABKP-${crypto.randomUUID()}`);
     setBusy(false);
     if (!res.ok) { setBanner(res.code === "NETWORK" ? t.common.networkError : `${b.submitPolicy}: ${res.message}`); return; }
+    // success clears any stale error banner (finding 12) and confirms the change (finding 13)
+    setBanner(b.policyAdded.replace("{code}", target.code));
     setPolicy({ ...policy, lifeMonths: "", rate: "", effectiveFrom: "" });
     await load();
   }
@@ -90,7 +99,7 @@ export default function AssetBooksPage() {
           <Input id="abk-currency" label={b.columns.currency} className="input mono" value={form.currency}
             onChange={(e) => setForm({ ...form, currency: e.target.value })} />
           <Select id="abk-basis" label={b.columns.basis} value={form.basis} onChange={(e) => setForm({ ...form, basis: e.target.value })}
-            options={[{ value: "corporate", label: "corporate" }, { value: "tax", label: "tax" }]} />
+            options={[{ value: "corporate", label: basisLabel("corporate") }, { value: "tax", label: basisLabel("tax") }]} />
           <div>
             <Button loading={busy} disabled={busy} onClick={() => void submitBook()}>{b.submit}</Button>
           </div>
@@ -105,7 +114,7 @@ export default function AssetBooksPage() {
             options={(books ?? []).map((x) => ({ value: x.code, label: x.code }))} />
           <Select id="abkp-method" label={b.method} value={policy.method}
             onChange={(e) => setPolicy({ ...policy, method: e.target.value })}
-            options={[{ value: "StraightLine", label: "StraightLine" }, { value: "ReducingBalance", label: "ReducingBalance" }]} />
+            options={[{ value: "StraightLine", label: methodLabel("StraightLine") }, { value: "ReducingBalance", label: methodLabel("ReducingBalance") }]} />
           <Input id="abkp-months" label={b.lifeMonths} type="number" min="1" step="1" className="input mono" value={policy.lifeMonths}
             onChange={(e) => setPolicy({ ...policy, lifeMonths: e.target.value })} />
           <Input id="abkp-rate" label={b.rate} type="number" min="0" max="1" step="0.01" className="input mono" value={policy.rate}
@@ -130,12 +139,15 @@ export default function AssetBooksPage() {
               { key: "code", label: b.columns.code, mono: true, render: (x) => x.code },
               { key: "name", label: b.columns.name, render: (x) => x.name },
               { key: "currency", label: b.columns.currency, mono: true, render: (x) => x.currency },
-              { key: "basis", label: b.columns.basis, render: (x) => <Badge tone={x.basis === "corporate" ? "success" : "warning"}>{x.basis}</Badge> },
+              { key: "basis", label: b.columns.basis, render: (x) => <Badge tone={x.basis === "corporate" ? "success" : "warning"}>{basisLabel(x.basis)}</Badge> },
               { key: "policy", label: b.columns.policy, mono: true, render: (x) => {
                 const last = x.policies[x.policies.length - 1];
-                return last ? `${last.method}/${last.usefulLifeMonths}m · r=${last.rate} · res=${last.residualRate}` : "—";
+                return last ? `${methodLabel(last.method)}/${fmtNumber(last.usefulLifeMonths, locale)}m · r=${fmtNumber(last.rate, locale)} · res=${fmtNumber(last.residualRate, locale)}` : "—";
               } },
-              { key: "from", label: b.columns.from, mono: true, render: (x) => x.policies[x.policies.length - 1]?.effectiveFrom ?? "—" },
+              { key: "from", label: b.columns.from, mono: true, render: (x) => {
+                const from = x.policies[x.policies.length - 1]?.effectiveFrom;
+                return from ? fmtDay(from, locale) : "—";
+              } },
             ]}
           />
         )}

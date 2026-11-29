@@ -538,6 +538,8 @@ export default function JournalsPage() {
       setActionError(res.code === "NETWORK" ? t.common.networkError : `${t.journals.actionFailed}: ${res.message}`);
       return;
     }
+    // finding 13: state change alone is not success feedback — name the reversal journal
+    setActionError(t.journals.reversed.replace("{id}", j.id).replace("{reversal}", res.data.id));
     await load();
   }
 
