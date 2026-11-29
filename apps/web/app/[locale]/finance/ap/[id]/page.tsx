@@ -14,6 +14,7 @@ import {
   type SupplierInvoiceRow,
 } from "@/lib/services/finance";
 import { useAuth } from "@/hooks/useAuth";
+import { fmtDay, fmtMoney, fmtNumber } from "@/lib/format";
 import { Badge, Button, ErrorState, Input, LoadingSkeleton, Modal, Table } from "@/components/uikit";
 
 type Phase = "loading" | "error" | "success";
@@ -109,13 +110,17 @@ export default function ApInvoiceDetailPage() {
             <Table caption={d.title} rows={[invoice]} columns={[
               { key: "supplierId", label: t.fin.ap.columns.supplier, mono: true, render: (i) => i.supplierId },
               { key: "document", label: t.fin.ap.columns.document, mono: true, render: (i) => i.supplierDocumentNo },
-              { key: "date", label: t.fin.ap.columns.date, mono: true, render: (i) => i.invoiceDate },
-              { key: "due", label: t.fin.ap.columns.due, mono: true, render: (i) => i.dueDate },
+              { key: "date", label: t.fin.ap.columns.date, mono: true, render: (i) => fmtDay(i.invoiceDate, locale) },
+              { key: "due", label: t.fin.ap.columns.due, mono: true, render: (i) => fmtDay(i.dueDate, locale) },
               { key: "currency", label: t.fin.ap.columns.currency, mono: true, render: (i) => i.currency },
-              { key: "net", label: t.fin.ap.columns.net, mono: true, render: (i) => `${i.currency} ${i.amountNet}` },
-              { key: "tax", label: t.fin.ap.columns.tax, mono: true, render: (i) => `${i.currency} ${i.taxAmount}` },
-              { key: "total", label: t.fin.ap.columns.total, mono: true, render: (i) => `${i.currency} ${i.amountTotal}` },
-              { key: "status", label: t.fin.ap.columns.status, render: (i) => <Badge tone="muted">{i.status}</Badge> },
+              { key: "net", label: t.fin.ap.columns.net, mono: true, render: (i) => fmtMoney(i.amountNet, locale, i.currency) },
+              { key: "tax", label: t.fin.ap.columns.tax, mono: true, render: (i) => fmtMoney(i.taxAmount, locale, i.currency) },
+              { key: "total", label: t.fin.ap.columns.total, mono: true, render: (i) => fmtMoney(i.amountTotal, locale, i.currency) },
+              { key: "status", label: t.fin.ap.columns.status, render: (i) => (
+                <Badge tone={i.status === "Approved" || i.status === "Settled" ? "success" : "muted"}>
+                  {t.fin.ap.statuses[i.status as keyof typeof t.fin.ap.statuses] ?? i.status}
+                </Badge>
+              ) },
               { key: "journalId", label: d.journalLabel, mono: true, render: (i) => i.journalId ?? "—" },
             ]} />
           </section>
@@ -138,7 +143,8 @@ export default function ApInvoiceDetailPage() {
           <section className="card">
             <h2 className="t-title">{d.taxTitle}</h2>
             <p>
-              {invoice.taxResolution} — {invoice.taxJurisdictionCode ?? "—"} / {invoice.taxCodeCode ?? "—"}
+              {d.taxResolutions[invoice.taxResolution as keyof typeof d.taxResolutions] ?? invoice.taxResolution}
+              {" — "}{invoice.taxJurisdictionCode ?? "—"} / {invoice.taxCodeCode ?? "—"}
               {invoice.taxFlagReason ? ` — ${invoice.taxFlagReason}` : ""}
             </p>
           </section>
@@ -178,9 +184,9 @@ export default function ApInvoiceDetailPage() {
             <Table caption={d.linesTitle} rows={invoice.lines} columns={[
               { key: "itemSku", label: d.lineColumns.sku, mono: true, render: (l) => l.itemSku },
               { key: "description", label: d.lineColumns.description, render: (l) => l.description },
-              { key: "qty", label: d.lineColumns.qty, mono: true, render: (l) => l.qty },
-              { key: "unitPrice", label: d.lineColumns.price, mono: true, render: (l) => l.unitPrice },
-              { key: "amount", label: d.lineColumns.amount, mono: true, render: (l) => l.amount },
+              { key: "qty", label: d.lineColumns.qty, mono: true, render: (l) => fmtNumber(l.qty, locale) },
+              { key: "unitPrice", label: d.lineColumns.price, mono: true, render: (l) => fmtMoney(l.unitPrice, locale, invoice.currency) },
+              { key: "amount", label: d.lineColumns.amount, mono: true, render: (l) => fmtMoney(l.amount, locale, invoice.currency) },
               { key: "accountCode", label: d.lineColumns.account, mono: true, render: (l) => l.accountCode },
             ]} />
           </section>

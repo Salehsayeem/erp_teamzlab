@@ -150,11 +150,15 @@ export default function GlReconciliationPage() {
                   {b.id}
                 </button>
               ) },
-              { key: "subledger", label: f.columns.subledger, render: (b) => <Badge tone="muted">{b.subledger}</Badge> },
+              { key: "subledger", label: f.columns.subledger, render: (b) => (
+                <Badge tone="muted">{f.subledgers[b.subledger as keyof typeof f.subledgers] ?? b.subledger}</Badge>
+              ) },
               { key: "controlAccount", label: f.columns.account, mono: true, render: (b) => b.controlAccount },
               { key: "periodId", label: f.columns.period, mono: true, render: (b) => b.periodId },
               { key: "status", label: f.columns.status, render: (b) => (
-                <Badge tone={b.status === "Reconciled" ? "success" : b.exceptionCount > 0 ? "danger" : "muted"}>{b.status}</Badge>
+                <Badge tone={b.status === "Reconciled" ? "success" : b.exceptionCount > 0 ? "danger" : "muted"}>
+                  {f.statuses[b.status as keyof typeof f.statuses] ?? b.status}
+                </Badge>
               ) },
               { key: "exceptionCount", label: f.columns.exceptions, mono: true, render: (b) => String(b.exceptionCount) },
               { key: "preparedBy", label: f.columns.prepared, mono: true, render: (b) => b.preparedBy },

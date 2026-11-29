@@ -99,7 +99,9 @@ export default function TaxMonitorsPage() {
               { key: 'jurisdiction', label: f.columns.jurisdiction, render: (s) => s.jurisdiction },
               { key: 'schemaVersion', label: f.columns.schema, mono: true, render: (s) => s.schemaVersion },
               { key: 'correlationId', label: f.columns.correlation, mono: true, render: (s) => s.correlationId },
-              { key: 'status', label: f.columns.status, render: (s) => <Badge tone={statusTone(s.status)}>{f.counts[s.status as keyof typeof f.counts] ?? s.status}</Badge> },
+              { key: 'status', label: f.columns.status, render: (s) => (
+                <Badge tone={statusTone(s.status)}>{f.statuses[s.status as keyof typeof f.statuses] ?? s.status}</Badge>
+              ) },
               { key: 'submittedAt', label: f.columns.submitted, render: (s) => <span className='t-caption'>{fmtDate(s.submittedAt, locale)}</span> },
               { key: 'errorsJson', label: f.columns.errors, render: (s) => <span className='t-caption'>{s.errorsJson ?? String.fromCharCode(8212)}</span> },
             ]}

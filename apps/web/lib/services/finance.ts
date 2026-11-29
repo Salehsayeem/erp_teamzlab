@@ -674,12 +674,19 @@ export function approvePaymentProposal(token: string, id: string) {
   });
 }
 
+// O-2: the release view flattens the proposal but carries instructions + exceptions —
+// not the exclusions list a plain proposal view has (API ReleaseView, PaymentProposalService).
+export type PaymentReleaseView = Omit<PaymentProposalRow, "exclusions"> & {
+  instructions: PaymentInstructionRow[];
+  exceptions: PaymentExceptionRow[];
+};
+
 export function releasePaymentProposal(
   token: string,
   id: string,
   body: { providerOutcome?: string; emergency?: boolean; reason?: string },
 ) {
-  return apiFetch<PaymentProposalRow & { instructions: PaymentInstructionRow[]; exceptions: PaymentExceptionRow[] }>(
+  return apiFetch<PaymentReleaseView>(
     `/api/v1/payment-proposals/${encodeURIComponent(id)}/releases`,
     // 025 AC1: the idempotency key makes a retried release return the SAME instructions/reference
     { method: "POST", body, token, headers: { "Idempotency-Key": crypto.randomUUID() } },

@@ -18,7 +18,7 @@ import {
   type InvoiceRow,
 } from "@/lib/services/finance";
 import { useAuth } from "@/hooks/useAuth";
-import { fmtDate, fmtMoney } from "@/lib/format";
+import { fmtDay, fmtMoney } from "@/lib/format";
 import { Badge, Button, EmptyState, ErrorState, Input, LoadingSkeleton, Modal, Table } from "@/components/uikit";
 
 type Phase = "loading" | "error" | "success";
@@ -157,7 +157,7 @@ export default function ReceiptWorkbenchPage() {
               { key: "amount", label: f.columns.amount, render: (r) => money(r.amount, r.currency) },
               { key: "applied", label: f.columns.applied, render: (r) => money(r.applied, r.currency) },
               { key: "unapplied", label: f.columns.unapplied, render: (r) => money(r.unapplied, r.currency) },
-              { key: "valueDate", label: f.columns.date, mono: true, render: (r) => fmtDate(r.valueDate, locale) },
+              { key: "valueDate", label: f.columns.date, mono: true, render: (r) => fmtDay(r.valueDate, locale) },
               { key: "actions", label: f.columns.actions, render: (r) => (
                 <div className="row-actions">
                   <Button small variant="secondary" onClick={() => { setModal({ kind: "allocate", row: r }); setFormError(null); }}>{f.allocateAction}</Button>
@@ -189,11 +189,17 @@ export default function ReceiptWorkbenchPage() {
                   <Badge tone={a.status === "Approved" ? "success" : "muted"}>{a.status}</Badge>
                 ) },
                 { key: "approvedBy", label: f.ledgerColumns.approved, mono: true, render: (a) => a.approvedBy ?? "—" },
-                { key: "actions", label: "", render: (a) => a.status === "Pending" ? (
-                  <Button small onClick={() => { setModal({ kind: "approve", row: rows?.find((r) => r.id === a.receiptCandidateId) ?? { id: a.receiptCandidateId, customerId: null, bankRef: "", amount: a.amount, currency: a.currency, valueDate: a.createdAt.slice(0, 10), channel: "", applied: 0, unapplied: 0 }, allocation: a }); setFormError(null); }}>
-                    {f.approveAction}
-                  </Button>
-                ) : null },
+                { key: "actions", label: "", render: (a) => {
+                  // M17': the approve modal needs the real worklist row — without it there is
+                  // nothing honest to approve against, so the button renders only when the
+                  // receipt is on the worklist (no fabricated synthetic row).
+                  const candidate = rows?.find((r) => r.id === a.receiptCandidateId);
+                  return candidate && a.status === "Pending" ? (
+                    <Button small onClick={() => { setModal({ kind: "approve", row: candidate, allocation: a }); setFormError(null); }}>
+                      {f.approveAction}
+                    </Button>
+                  ) : null;
+                } },
               ]}
             />
           )}
