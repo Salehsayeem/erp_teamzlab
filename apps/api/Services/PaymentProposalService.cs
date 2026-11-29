@@ -284,6 +284,27 @@ public sealed class PaymentProposalService(
             return (null, "VALIDATION_ERROR",
                 $"Provider outcome '{hint}' is not part of the state machine; use Submitted/Accepted/Rejected/Settled/Returned/Unknown.");
 
+        // fix round 2: a credit/debit adjustment approved between batch approval and release makes
+        // the stored item amounts stale — re-derive every payable from the live invoice (the
+        // build-time formula + the adjustment ledger) and REFUSE to pay a different amount than
+        // the approved batch (023 amendment-invalidation semantics: revalidate, never guess).
+        foreach (var item in proposal.Items)
+        {
+            var payable = Scoped<SupplierInvoice>().FirstOrDefault(i => i.Id == item.InvoiceId);
+            if (payable is null)
+                return (null, "PAYMENT_PROPOSAL_STATE_ERROR",
+                    $"Invoice {item.InvoiceId} no longer exists; proposal {proposalId} must be revalidated (amend/re-approve) before release.");
+            var adjustments = Scoped<SupplierAdjustment>()
+                .Where(a => a.InvoiceId == payable.Id && a.Status == SupplierAdjustmentStatus.Approved).ToList();
+            var appliedCredits = adjustments.Where(a => a.Kind == SupplierAdjustmentKind.Credit).Sum(a => a.AppliedAmount);
+            var appliedDebits = adjustments.Where(a => a.Kind == SupplierAdjustmentKind.Debit).Sum(a => a.AppliedAmount);
+            var expected = decimal.Round(payable.AmountTotal - appliedCredits + appliedDebits
+                - EarlyPaymentDiscount(payable, AsOfOrToday(proposal)), 2);
+            if (expected != item.Amount)
+                return (null, "PAYMENT_PROPOSAL_STATE_ERROR",
+                    $"Invoice {payable.Id} changed after batch approval (payable now {expected:0.00} {payable.Currency}, batch item {item.Amount:0.00}); proposal {proposalId} must be revalidated (amend/re-approve) before release.");
+        }
+
         var instructions = new List<PaymentInstruction>();
         var exceptions = new List<PaymentReconciliationException>();
         foreach (var item in proposal.Items)

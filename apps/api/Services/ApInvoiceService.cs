@@ -12,7 +12,7 @@ namespace Erp.Api.Services;
 // period lock — the whole multi-step write commits in ONE SaveChanges.
 public sealed class ApInvoiceService(
     ErpDbContext db, EntityContext ec, INumberSeries numbers, IAuditRepository audit,
-    IAccountRepository accounts, ITaxCodeRepository taxCodes, IPaymentProvider provider) : IApInvoiceService
+    IAccountRepository accounts, ITaxCodeRepository taxCodes) : IApInvoiceService
 {
     // the same VAT control accounts JournalService posts to (rates live in tax_codes data, R9c)
     private const string ApAccount = "2100";

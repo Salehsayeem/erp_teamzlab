@@ -38,7 +38,9 @@ public sealed class ArCloseService(
     // stay independent records (Q-F8) but cannot both spend the same open amount.
     private decimal ArOpen(Invoice invoice)
     {
-        var adjustments = db.SalesAdjustments.Where(a => a.InvoiceId == invoice.Id).ToList();
+        var adjustments = db.SalesAdjustments
+            .Where(a => a.TenantId == ec.TenantId && a.LegalEntityId == ec.EntityId
+                && a.InvoiceId == invoice.Id).ToList();
         var credits = Notes.Where(n => n.InvoiceId == invoice.Id && n.Status == CreditNoteStatus.Issued)
             .Sum(n => n.Total);
         var cancelled = Cancellations.Where(c => c.InvoiceId == invoice.Id).Sum(c => c.Total);
@@ -189,7 +191,8 @@ public sealed class ArCloseService(
         // leg has not landed yet — the timing-difference case recon still flags)
         var lines = new List<JournalLine>();
         var source = invoice.JournalId is null ? null
-            : db.Journals.FirstOrDefault(j => j.Id == invoice.JournalId);
+            : db.Journals.FirstOrDefault(j => j.Id == invoice.JournalId
+                && j.TenantId == ec.TenantId && j.LegalEntityId == ec.EntityId);
         if (source is not null)
             lines.AddRange(source.Lines.Select(l => new JournalLine(l.AccountCode, l.AccountName, l.Credit, l.Debit,
                 l.TaxCodeId, l.TaxAmount, l.Currency, l.AmountInCurrency, l.Dimensions)));
@@ -452,7 +455,10 @@ public sealed class ArCloseService(
         var candidate = Candidates.FirstOrDefault(c => c.Id == receiptCandidateId);
         if (candidate is null) return (null, "RECEIPT_CANDIDATE_NOT_FOUND", "Receipt candidate not found.");
 
-        var (guardCode, guardMsg) = FinanceGuards.EnsurePeriodOpen(db, ec, candidate.ValueDate);
+        // fix round 2 (mirror of the allocation fix): the cash-out journal posts at TODAY — the
+        // approval is the money moment — so the period guard checks the posting date, not the
+        // receipt's value date. A closed current month cannot swallow the bank leg.
+        var (guardCode, guardMsg) = FinanceGuards.EnsurePeriodOpen(db, ec, DateOnly.FromDateTime(DateTime.UtcNow));
         if (guardCode is not null) return (null, guardCode, guardMsg);
 
         var journal = new Journal(numbers.Next("J"), ec.TenantId, ec.EntityId, JournalStatus.Posted,

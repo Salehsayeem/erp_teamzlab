@@ -121,7 +121,8 @@ public sealed class GlReconciliationService(ErpDbContext db, EntityContext ec, I
                 && a.Kind == AllocationKind.InvoiceAllocation && a.Status == AllocationStatus.Approved)
             .ToList()
             .Select(a => new { Allocation = a, Posted = a.JournalId is null
-                ? null : db.Journals.FirstOrDefault(j => j.Id == a.JournalId) })
+                ? null : db.Journals.FirstOrDefault(j => j.Id == a.JournalId
+                    && j.TenantId == ec.TenantId && j.LegalEntityId == ec.EntityId) })
             .Where(x => x.Allocation.InvoiceId is not null && x.Posted is { } posted
                 && posted.EffectiveDate >= from && posted.EffectiveDate <= to);
         foreach (var x in allocations)

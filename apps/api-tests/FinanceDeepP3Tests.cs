@@ -921,11 +921,12 @@ public class FinanceDeepP3Tests : IClassFixture<TestApiFactory>
     [Fact]
     public async Task Release_Fails_When_An_Approved_Adjustment_Made_The_Batch_Stale()
     {
-        var (periodId, date) = await CreatePeriod(107, "ral");
+        var (periodId, date) = await CreatePeriod(110, "ral");
         PlantSetting("finance.payment_approval_limit", "100000");
         var supplier = await CreateSupplier("ral");
         var invId = await CreateApprovedPayable(supplier, "DOC-P3-RA1", date, 80m);
         var proposalId = await CreateApprovedProposal("ral", "BANK-P3-RA", date.AddDays(31));
+        await TrimBatchTo(proposalId, invId);
         Assert.Equal(HttpStatusCode.OK,
             (await PostAsync($"/api/v1/payment-proposals/{proposalId}/approvals", new { }, Admin)).StatusCode);
 
@@ -960,11 +961,12 @@ public class FinanceDeepP3Tests : IClassFixture<TestApiFactory>
     [Fact]
     public async Task Release_Without_Adjustments_Still_Settles_The_Batch()
     {
-        var (periodId, date) = await CreatePeriod(108, "rlh");
+        var (periodId, date) = await CreatePeriod(111, "rlh");
         PlantSetting("finance.payment_approval_limit", "100000");
         var supplier = await CreateSupplier("rlh");
         var invId = await CreateApprovedPayable(supplier, "DOC-P3-RH1", date, 45m);
         var proposalId = await CreateApprovedProposal("rlh", "BANK-P3-RH", date.AddDays(31));
+        await TrimBatchTo(proposalId, invId);
         Assert.Equal(HttpStatusCode.OK,
             (await PostAsync($"/api/v1/payment-proposals/{proposalId}/approvals", new { }, Admin)).StatusCode);
 
@@ -977,5 +979,25 @@ public class FinanceDeepP3Tests : IClassFixture<TestApiFactory>
             i => i.GetProperty("invoiceId").GetString() == invId);
         var settled = await GetAsync($"/api/v1/supplier-invoices/{invId}", Fin);
         Assert.Equal("Settled", settled.GetProperty("data").GetProperty("status").GetString());
+    }
+
+    // the batch scan sweeps EVERY due approved payable in the per-class database, including
+    // stale ones inherited from earlier tests — trim the batch to our own invoice through the
+    // documented remediation (amend → revalidate → back to Proposed) so both tests pin a
+    // deterministic single-item batch regardless of class-DB history or method order.
+    private async Task TrimBatchTo(string proposalId, string keepInvoiceId)
+    {
+        var list = await GetAsync("/api/v1/payment-proposals", Fin);
+        var staleIds = list.GetProperty("data").EnumerateArray()
+            .Single(p => p.GetProperty("id").GetString() == proposalId)
+            .GetProperty("items").EnumerateArray()
+            .Select(i => i.GetProperty("invoiceId").GetString())
+            .Where(id => id != keepInvoiceId).ToList();
+        foreach (var stale in staleIds)
+            Assert.Equal(HttpStatusCode.OK, (await PostAsync($"/api/v1/payment-proposals/{proposalId}/amendments",
+                new { removeInvoiceId = stale }, Fin)).StatusCode);
+        if (staleIds.Count > 0)
+            Assert.Equal(HttpStatusCode.OK,
+                (await PostAsync($"/api/v1/payment-proposals/{proposalId}/revalidations", new { }, Fin)).StatusCode);
     }
 }
