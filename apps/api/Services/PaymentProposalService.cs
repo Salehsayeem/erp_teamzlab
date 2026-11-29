@@ -24,8 +24,15 @@ public sealed class PaymentProposalService(
 
     // Review fix I-2: the board reads `exclusions` off every proposal row — the raw records carry
     // no exclusions member, so list/detail return the same View shape the create/amend flows do.
-    public object List() => Scoped<PaymentProposal>().OrderBy(p => p.Id).ToList()
-        .Select(p => View(p, ExclusionsFor(p))).ToList();
+    // M12: the payables + open-members sets are fetched ONCE for the whole board, not per row.
+    public object List()
+    {
+        var proposals = Scoped<PaymentProposal>().OrderBy(p => p.Id).ToList();
+        var payables = DuePayables();
+        var openMembers = OpenProposalInvoiceIds();
+        return proposals.Select(p => View(p, Scan(AsOfOrToday(p), MembersOf(p),
+            assignFreeToItems: false, openMembers, payables).exclusions)).ToList();
+    }
 
     public object? Find(string proposalId) => Scoped<PaymentProposal>().FirstOrDefault(p => p.Id == proposalId)
         is { } proposal ? View(proposal, ExclusionsFor(proposal)) : null;
@@ -37,35 +44,44 @@ public sealed class PaymentProposalService(
         if (Guards.Check(request.BankAccount, "BankAccount", 100) is { } bankError)
             return (null, "VALIDATION_ERROR", bankError);
         var asOf = request.AsOf ?? DateOnly.FromDateTime(DateTime.UtcNow);
-        var (items, exclusions) = Scan(asOf, OpenProposalInvoiceIds(), assignFreeToItems: true);
+        var openMembers = OpenProposalInvoiceIds();
+        var (items, exclusions) = Scan(asOf, openMembers, assignFreeToItems: true, openMembers);
         if (items.Count == 0)
             return (null, "VALIDATION_ERROR",
                 $"No approved due undisputed payable exists as of {asOf:yyyy-MM-dd}; nothing to propose (023 AC1).");
         var proposal = new PaymentProposal(numbers.Next("PPP"), ec.TenantId, ec.EntityId, request.BankAccount.Trim(),
-            PaymentProposalStatus.Proposed, user.Id, DateTimeOffset.UtcNow) { Items = items };
+            PaymentProposalStatus.Proposed, user.Id, DateTimeOffset.UtcNow) { Items = items, AsOf = asOf };
         db.PaymentProposals.Add(proposal);
         audit.Log(user, "create", "payment_proposal", proposal.Id,
             $"Payment proposal {proposal.Id} built for {request.BankAccount.Trim()} as of {asOf:yyyy-MM-dd}: {items.Count} payable(s) totaling {items.Sum(i => i.Amount):0.00}, {exclusions.Count} exclusion(s).");
+        StampItemTenancy();
         db.SaveChanges();
         return (View(proposal, exclusions), null, null);
     }
 
     // each due undisputed payable exactly once; everything else exposed with a reason (023 AC1).
-    // memberIds = invoices already batched elsewhere (another OPEN proposal): never re-itemized.
-    // assignFreeToItems: a CREATE picks up every free due payable as an item; for an EXISTING
-    // batch the same payable instead reports "not selected on this proposal" (amendment removal
-    // / captured after build) — it is a considered payable that is not on the batch.
+    // memberIds = invoices this proposal already itemized (its own members on detail reads, or
+    // the open-proposal members on create): never re-itemized; a CREATE surfaces its
+    // already-proposed payables as exclusions instead of silently skipping them (M4).
+    // openMembers = every invoice batched in a Proposed/Approved proposal (one set for the whole
+    // scan — the old per-invoice Any() probe is gone with M12). assignFreeToItems: a CREATE
+    // picks up every free due payable as an item; for an EXISTING batch the same payable instead
+    // reports "not selected on this proposal" (amendment removal / captured after build).
+    // payables: optional pre-fetched candidate list (M12 board batching).
     private (List<PaymentProposalItem> items, List<object> exclusions) Scan(DateOnly asOf,
-        HashSet<string> memberIds, bool assignFreeToItems)
+        HashSet<string> memberIds, bool assignFreeToItems, HashSet<string> openMembers,
+        List<SupplierInvoice>? payables = null)
     {
         var items = new List<PaymentProposalItem>();
         var exclusions = new List<object>();
-        var payables = Scoped<SupplierInvoice>().ToList()
-            .Where(i => i.Status is SupplierInvoiceStatus.Captured or SupplierInvoiceStatus.Matched
-                or SupplierInvoiceStatus.OnHold or SupplierInvoiceStatus.Approved);
-        foreach (var invoice in payables)
+        foreach (var invoice in payables ?? DuePayables())
         {
-            if (memberIds.Contains(invoice.Id)) continue;
+            if (memberIds.Contains(invoice.Id))
+            {
+                if (assignFreeToItems)
+                    exclusions.Add(new { invoiceId = invoice.Id, reason = "already in another open proposal" });
+                continue;
+            }
             if (invoice.Status != SupplierInvoiceStatus.Approved)
             {
                 exclusions.Add(new { invoiceId = invoice.Id, reason = invoice.Status == SupplierInvoiceStatus.OnHold
@@ -73,17 +89,14 @@ public sealed class PaymentProposalService(
                     : "not approved" });
                 continue;
             }
-            var inOtherProposal = Scoped<PaymentProposal>().Any(p =>
-                (p.Status == PaymentProposalStatus.Proposed || p.Status == PaymentProposalStatus.Approved)
-                && p.Items.Any(i => i.InvoiceId == invoice.Id));
             var discount = EarlyPaymentDiscount(invoice, asOf);
             if (invoice.DueDate > asOf)
                 exclusions.Add(new { invoiceId = invoice.Id,
                     reason = $"due {invoice.DueDate:yyyy-MM-dd} after the proposal as-of {asOf:yyyy-MM-dd}" });
-            else if (inOtherProposal)
+            else if (openMembers.Contains(invoice.Id))
                 exclusions.Add(new { invoiceId = invoice.Id, reason = "already in another open proposal" });
             else if (assignFreeToItems)
-                items.Add(new PaymentProposalItem(invoice.Id, decimal.Round(invoice.AmountTotal - discount, 2),
+                items.Add(new PaymentProposalItem(invoice.Id, DerivedPayable(invoice, asOf),
                     discount, invoice.DueDate, invoice.Currency));
             else
                 exclusions.Add(new { invoiceId = invoice.Id, reason = "not selected on this proposal" });
@@ -91,12 +104,20 @@ public sealed class PaymentProposalService(
         return (items, exclusions);
     }
 
+    private static HashSet<string> MembersOf(PaymentProposal proposal) =>
+        proposal.Items.Select(i => i.InvoiceId).ToHashSet();
+
+    private List<SupplierInvoice> DuePayables() => Scoped<SupplierInvoice>().ToList()
+        .Where(i => i.Status is SupplierInvoiceStatus.Captured or SupplierInvoiceStatus.Matched
+            or SupplierInvoiceStatus.OnHold or SupplierInvoiceStatus.Approved)
+        .OrderBy(i => i.Id).ToList();
+
     // exclusions for an EXISTING batch: every payable not among its items, with a reason —
     // a payables removed by an amendment surface here as "not selected on this proposal"
     private List<object> ExclusionsFor(PaymentProposal proposal)
     {
-        var members = proposal.Items.Select(i => i.InvoiceId).ToHashSet();
-        var (_, exclusions) = Scan(AsOfOrToday(proposal), members, assignFreeToItems: false);
+        var (_, exclusions) = Scan(AsOfOrToday(proposal), MembersOf(proposal),
+            assignFreeToItems: false, OpenProposalInvoiceIds());
         return exclusions;
     }
 
@@ -106,6 +127,20 @@ public sealed class PaymentProposalService(
         if (invoice.DiscountPct <= 0m || invoice.DiscountDays <= 0) return 0m;
         if (asOf > invoice.InvoiceDate.AddDays(invoice.DiscountDays)) return 0m;
         return decimal.Round(invoice.AmountTotal * invoice.DiscountPct / 100m, 2);
+    }
+
+    // the release re-derivation (release-gate remediation ruling, 2026-11-29): live invoice
+    // total − approved applied credits + applied debits − early-payment discount. Build/scan,
+    // amend and revalidate price with it so a payable with an approved adjustment flows through
+    // the normal proposal path; Release keeps the same formula as the stale-batch backstop.
+    private decimal DerivedPayable(SupplierInvoice invoice, DateOnly asOf)
+    {
+        var adjustments = Scoped<SupplierAdjustment>()
+            .Where(a => a.InvoiceId == invoice.Id && a.Status == SupplierAdjustmentStatus.Approved).ToList();
+        var appliedCredits = adjustments.Where(a => a.Kind == SupplierAdjustmentKind.Credit).Sum(a => a.AppliedAmount);
+        var appliedDebits = adjustments.Where(a => a.Kind == SupplierAdjustmentKind.Debit).Sum(a => a.AppliedAmount);
+        return decimal.Round(invoice.AmountTotal - appliedCredits + appliedDebits
+            - EarlyPaymentDiscount(invoice, asOf), 2, MidpointRounding.AwayFromZero);
     }
 
     private HashSet<string> OpenProposalInvoiceIds() => Scoped<PaymentProposal>()
@@ -136,7 +171,7 @@ public sealed class PaymentProposalService(
             if (items.Any(i => i.InvoiceId == addId))
                 return (null, "PAYMENT_PROPOSAL_STATE_ERROR", $"Invoice {addId} is already in proposal {proposalId} (each payable exactly once, 023 AC1).");
             var discount = EarlyPaymentDiscount(invoice, AsOfOrToday(proposal));
-            items.Add(new PaymentProposalItem(addId, decimal.Round(invoice.AmountTotal - discount, 2), discount,
+            items.Add(new PaymentProposalItem(addId, DerivedPayable(invoice, AsOfOrToday(proposal)), discount,
                 invoice.DueDate, invoice.Currency));
         }
         if (request.RemoveInvoiceId is { } removeId)
@@ -156,6 +191,7 @@ public sealed class PaymentProposalService(
             (request.AddItemInvoiceId is null ? "" : $" (+{request.AddItemInvoiceId})") +
             (request.RemoveInvoiceId is null ? "" : $" (−{request.RemoveInvoiceId})") +
             " — approval state reset (024 AC2).");
+        StampItemTenancy();
         try
         {
             db.SaveChanges();
@@ -168,7 +204,10 @@ public sealed class PaymentProposalService(
         return (View(amended, ExclusionsFor(amended)), null, null);
     }
 
-    private DateOnly AsOfOrToday(PaymentProposal proposal) => DateOnly.FromDateTime(proposal.CreatedAt.UtcDateTime);
+    // M5: the stored AsOf is the exclusion-scan anchor; legacy rows (column added later) fall
+    // back to the creation date exactly as before
+    private DateOnly AsOfOrToday(PaymentProposal proposal) => proposal.AsOf
+        ?? DateOnly.FromDateTime(proposal.CreatedAt.UtcDateTime);
 
     public (object?, string?, string?) Revalidate(CurrentUser user, string proposalId)
     {
@@ -177,17 +216,20 @@ public sealed class PaymentProposalService(
         if (proposal.Status == PaymentProposalStatus.Released)
             return (null, "PAYMENT_PROPOSAL_STATE_ERROR", $"Proposal {proposalId} is Released; revalidation does not reopen a released batch.");
 
-        // items stay unless their invoice stopped being a payable; dropped ones surface as exclusions
-        var items = proposal.Items.ToList();
+        // items stay unless their invoice stopped being a payable (dropped ones surface as
+        // exclusions); survivors are RE-PRICED with the release re-derivation so revalidate
+        // genuinely re-derives before re-approval (023 AC2, release-gate remediation)
+        var items = new List<PaymentProposalItem>();
         var dropped = new List<string>();
-        foreach (var item in items.ToList())
+        foreach (var item in proposal.Items)
         {
             var invoice = Scoped<SupplierInvoice>().FirstOrDefault(i => i.Id == item.InvoiceId);
             if (invoice is null || invoice.Status != SupplierInvoiceStatus.Approved)
             {
-                items.Remove(item);
                 dropped.Add($"{item.InvoiceId} (no longer an approved undisputed payable)");
+                continue;
             }
+            items.Add(item with { Amount = DerivedPayable(invoice, AsOfOrToday(proposal)) });
         }
         var revalidated = proposal with { Status = PaymentProposalStatus.Proposed };
         db.PaymentProposals.Entry(proposal).CurrentValues.SetValues(revalidated);
@@ -196,6 +238,7 @@ public sealed class PaymentProposalService(
         audit.Log(user, "revalidate", "payment_proposal", proposalId,
             $"Proposal {proposalId} revalidated by {user.Email}: {items.Count} payable(s) still due" +
             (dropped.Count == 0 ? "" : $"; dropped: {string.Join(", ", dropped)}") + ".");
+        StampItemTenancy(); // re-pricing clones item rows — the replacements need their tenancy too
         try
         {
             db.SaveChanges();
@@ -284,22 +327,17 @@ public sealed class PaymentProposalService(
             return (null, "VALIDATION_ERROR",
                 $"Provider outcome '{hint}' is not part of the state machine; use Submitted/Accepted/Rejected/Settled/Returned/Unknown.");
 
-        // fix round 2: a credit/debit adjustment approved between batch approval and release makes
-        // the stored item amounts stale — re-derive every payable from the live invoice (the
-        // build-time formula + the adjustment ledger) and REFUSE to pay a different amount than
-        // the approved batch (023 amendment-invalidation semantics: revalidate, never guess).
+        // fix round 2 (backstop): a credit/debit adjustment approved between batch approval and
+        // release makes the stored item amounts stale — re-derive every payable from the live
+        // invoice and REFUSE to pay a different amount than the approved batch (023
+        // amendment-invalidation semantics: revalidate, never guess).
         foreach (var item in proposal.Items)
         {
             var payable = Scoped<SupplierInvoice>().FirstOrDefault(i => i.Id == item.InvoiceId);
             if (payable is null)
                 return (null, "PAYMENT_PROPOSAL_STATE_ERROR",
                     $"Invoice {item.InvoiceId} no longer exists; proposal {proposalId} must be revalidated (amend/re-approve) before release.");
-            var adjustments = Scoped<SupplierAdjustment>()
-                .Where(a => a.InvoiceId == payable.Id && a.Status == SupplierAdjustmentStatus.Approved).ToList();
-            var appliedCredits = adjustments.Where(a => a.Kind == SupplierAdjustmentKind.Credit).Sum(a => a.AppliedAmount);
-            var appliedDebits = adjustments.Where(a => a.Kind == SupplierAdjustmentKind.Debit).Sum(a => a.AppliedAmount);
-            var expected = decimal.Round(payable.AmountTotal - appliedCredits + appliedDebits
-                - EarlyPaymentDiscount(payable, AsOfOrToday(proposal)), 2);
+            var expected = DerivedPayable(payable, AsOfOrToday(proposal));
             if (expected != item.Amount)
                 return (null, "PAYMENT_PROPOSAL_STATE_ERROR",
                     $"Invoice {payable.Id} changed after batch approval (payable now {expected:0.00} {payable.Currency}, batch item {item.Amount:0.00}); proposal {proposalId} must be revalidated (amend/re-approve) before release.");
@@ -378,11 +416,24 @@ public sealed class PaymentProposalService(
     public object ListInstructions() => Scoped<PaymentInstruction>().OrderBy(i => i.Id).ToList();
     public object ListExceptions() => Scoped<PaymentReconciliationException>().OrderBy(e => e.Id).ToList();
 
+    // M2: the owned item rows advertise TenantId/LegalEntityId shadow columns — stamp the NEW
+    // rows at the write boundary so the columns stop being dead NULLs (kept nullable; NOT NULL
+    // is R14-class)
+    private void StampItemTenancy()
+    {
+        foreach (var item in db.ChangeTracker.Entries<PaymentProposalItem>())
+            if (item.State == EntityState.Added)
+            {
+                item.Property("TenantId").CurrentValue = ec.TenantId;
+                item.Property("LegalEntityId").CurrentValue = ec.EntityId;
+            }
+    }
+
     // the wire shape flattens the record so `status`/`items` sit at data level, with the
     // 023 AC1 exclusion list alongside
     private static object View(PaymentProposal p, List<object> exclusions) => new
     {
-        p.Id, p.TenantId, p.LegalEntityId, p.BankAccount, p.Status, p.PreparedBy, p.CreatedAt,
+        p.Id, p.TenantId, p.LegalEntityId, p.BankAccount, p.Status, p.PreparedBy, p.CreatedAt, p.AsOf,
         p.ApprovedBy, p.ApprovedAt, p.EmergencyReason, p.EmergencyBy, p.EmergencyAt,
         p.Items, Exclusions = exclusions,
     };
@@ -390,7 +441,7 @@ public sealed class PaymentProposalService(
     private static object ReleaseView(PaymentProposal p, List<PaymentInstruction> instructions,
         List<PaymentReconciliationException> exceptions) => new
     {
-        p.Id, p.TenantId, p.LegalEntityId, p.BankAccount, p.Status, p.PreparedBy, p.CreatedAt,
+        p.Id, p.TenantId, p.LegalEntityId, p.BankAccount, p.Status, p.PreparedBy, p.CreatedAt, p.AsOf,
         p.ApprovedBy, p.ApprovedAt, p.EmergencyReason, p.EmergencyBy, p.EmergencyAt,
         p.Items, Instructions = instructions, Exceptions = exceptions,
     };

@@ -13,6 +13,8 @@ public interface IApInvoiceService
     object? FindMatch(string invoiceId);
     (SupplierInvoice? invoice, string? priorInvoiceId, string? code, string? message) Capture(CurrentUser user, CaptureSupplierInvoiceRequest request);
     (object? match, string? code, string? message) Match(CurrentUser user, string invoiceId, MatchSupplierInvoiceRequest request);
+    // O-1 (ruled): re-run the two-way match on a post-capture invoice (clears/refreshes holds)
+    (object? match, string? code, string? message) Rematch(CurrentUser user, string invoiceId, MatchSupplierInvoiceRequest request);
     (object? approved, string? code, string? message) Approve(CurrentUser user, string invoiceId);
     (SupplierInvoice? invoice, string? code, string? message) OverrideDuplicate(CurrentUser user, string invoiceId, DuplicateOverrideRequest request);
 

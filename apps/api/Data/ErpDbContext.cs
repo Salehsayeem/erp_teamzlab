@@ -2795,10 +2795,11 @@ public class ErpDbContext(DbContextOptions<ErpDbContext> options) : DbContext(op
                     // ap:write/approve/override (019–026); ar:write (028–030); gl:write (018).
                     "fx:read", "fx:write", "close:write", "close:approve", "tax:publish",
                     "ap:write", "ap:approve", "ap:override", "ar:write", "gl:write" }, TenantId = t, LegalEntityId = le },
-            // FINANCE-deep Q-F6: the maker-only finance role (mirrors R-PROC2) — journals:write,
-            // tax read/write, ap read/write, ar:write, periods:read; NO approve/publish/close/fx —
-            // every money gate stays with R-FIN proper so U-015 can draft but never release
-            new { Id = "R-FIN2", Name = "finance_maker", Permissions = new[] { "journals:write", "periods:read", "tax:read", "tax:write", "ap:read", "ap:write", "ar:write" }, TenantId = t, LegalEntityId = le },
+            // FINANCE-deep Q-F6: the maker-only finance role (mirrors R-PROC2) — journals
+            // read/write, tax read/write, ap read/write, ar:write, periods:read; NO approve/
+            // publish/close/fx — every money gate stays with R-FIN proper so U-015 can draft
+            // (and, since the ratified Q-F6 maker shape, read the journals it writes) but never release
+            new { Id = "R-FIN2", Name = "finance_maker", Permissions = new[] { "journals:read", "journals:write", "periods:read", "tax:read", "tax:write", "ap:read", "ap:write", "ar:write" }, TenantId = t, LegalEntityId = le },
             new { Id = "R-SALES", Name = "sales_officer", Permissions = new[] { "customers:write", "so:write", "shipments:write",
                     "so:approve",
                     "leads:read", "leads:write", "crm:read", "crm:write", "opps:read", "opps:write",

@@ -151,36 +151,46 @@ public sealed class GlReconciliationService(ErpDbContext db, EntityContext ec, I
         var invoices = db.SupplierInvoices
             .Where(i => i.TenantId == ec.TenantId && i.LegalEntityId == ec.EntityId
                 && (i.Status == SupplierInvoiceStatus.Approved || i.Status == SupplierInvoiceStatus.Settled))
-            .OrderBy(i => i.Id).ToList()
-            .Select(i => new { Invoice = i, Posted = i.JournalId is null
-                ? null : db.Journals.FirstOrDefault(j => j.Id == i.JournalId
-                    && j.TenantId == ec.TenantId && j.LegalEntityId == ec.EntityId) })
-            .Where(x => (x.Posted?.EffectiveDate ?? x.Invoice.InvoiceDate) is { } posted
-                && posted >= from && posted <= to);
-        var entries = invoices.Select(x => new ReconEntry(x.Invoice.JournalId, x.Invoice.Id, 0m,
-            x.Invoice.AmountTotal, x.Invoice.Currency, "supplier_invoice")).ToList();
+            .OrderBy(i => i.Id).ToList();
+        var adjustments = db.SupplierAdjustments
+            .Where(a => a.TenantId == ec.TenantId && a.LegalEntityId == ec.EntityId
+                && a.Status == SupplierAdjustmentStatus.Approved)
+            .OrderBy(a => a.Id).ToList();
+
+        // M18: ONE tenant/entity-scoped fetch of every referenced journal replaces the per-row
+        // probes; the accounting-date window stays client-side (EffectiveDate is unmapped)
+        var journalIds = invoices.Where(i => i.JournalId is not null).Select(i => i.JournalId!)
+            .Concat(adjustments.Where(a => a.JournalId is not null).Select(a => a.JournalId!))
+            .Distinct().ToList();
+        var postedById = db.Journals
+            .Where(j => j.TenantId == ec.TenantId && j.LegalEntityId == ec.EntityId
+                && journalIds.Contains(j.Id))
+            .ToDictionary(j => j.Id);
+
+        var entries = new List<ReconEntry>();
+        foreach (var invoice in invoices)
+        {
+            // M20, honest anchor: journalled invoices window on the journal's EffectiveDate; an
+            // unjournalled payable (the timing difference) anchors at its tax point
+            var posted = invoice.JournalId is null ? null : postedById.GetValueOrDefault(invoice.JournalId);
+            var anchored = posted is null ? invoice.InvoiceDate : posted.EffectiveDate;
+            if (anchored >= from && anchored <= to)
+                entries.Add(new ReconEntry(invoice.JournalId, invoice.Id, 0m,
+                    invoice.AmountTotal, invoice.Currency, "supplier_invoice"));
+        }
 
         // the adjustment journal posts with no accounting date — EffectiveDate IS the approval
         // date, the posting event. Currency follows the parent invoice (the GL labels unmarked
         // lines BDT, the currency master default, so the fallback mirrors that side).
-        var adjustments = db.SupplierAdjustments
-            .Where(a => a.TenantId == ec.TenantId && a.LegalEntityId == ec.EntityId
-                && a.Status == SupplierAdjustmentStatus.Approved)
-            .OrderBy(a => a.Id).ToList()
-            .Select(a => new { Adjustment = a, Posted = a.JournalId is null
-                ? null : db.Journals.FirstOrDefault(j => j.Id == a.JournalId
-                    && j.TenantId == ec.TenantId && j.LegalEntityId == ec.EntityId) })
-            .Where(x => x.Posted is { } posted && posted.EffectiveDate >= from && posted.EffectiveDate <= to)
-            .ToList();
-        foreach (var x in adjustments)
+        foreach (var adjustment in adjustments)
         {
-            var currency = db.SupplierInvoices
-                .FirstOrDefault(i => i.Id == x.Adjustment.InvoiceId
-                    && i.TenantId == ec.TenantId && i.LegalEntityId == ec.EntityId)?.Currency ?? "BDT";
-            var control = decimal.Round(x.Adjustment.AppliedAmount + x.Adjustment.TaxAmount, 2);
-            entries.Add(x.Adjustment.Kind == SupplierAdjustmentKind.Credit
-                ? new ReconEntry(x.Adjustment.JournalId, x.Adjustment.Id, control, 0m, currency, "supplier_adjustment")
-                : new ReconEntry(x.Adjustment.JournalId, x.Adjustment.Id, 0m, control, currency, "supplier_adjustment"));
+            var posted = adjustment.JournalId is null ? null : postedById.GetValueOrDefault(adjustment.JournalId);
+            if (posted is null || posted.EffectiveDate < from || posted.EffectiveDate > to) continue;
+            var currency = invoices.FirstOrDefault(i => i.Id == adjustment.InvoiceId)?.Currency ?? "BDT";
+            var control = decimal.Round(adjustment.AppliedAmount + adjustment.TaxAmount, 2);
+            entries.Add(adjustment.Kind == SupplierAdjustmentKind.Credit
+                ? new ReconEntry(adjustment.JournalId, adjustment.Id, control, 0m, currency, "supplier_adjustment")
+                : new ReconEntry(adjustment.JournalId, adjustment.Id, 0m, control, currency, "supplier_adjustment"));
         }
         return entries;
     }
