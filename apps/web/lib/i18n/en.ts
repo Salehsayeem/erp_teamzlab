@@ -4082,6 +4082,7 @@ export const en = {
       openDocs: "{count} open document(s) would be affected from {from}.",
       zeroExemptNote: "Zero/Exempt basis needs a reason and rate 0.",
       bases: { Standard: "Standard", Zero: "Zero", Exempt: "Exempt" },
+      statuses: { Draft: "Draft", Published: "Published" },
     },
     // FINANCE-deep P2 — jurisdictions + profiles (033)
     taxJur: {
@@ -4128,6 +4129,7 @@ export const en = {
       actionFailed: "The change was not saved.",
       invalidInput: "Check the code, name, and country.",
       treatments: { Standard: "Standard", Reduced: "Reduced", Zero: "Zero", Exempt: "Exempt", Withholding: "Withholding" },
+      roundings: { HalfUp: "Half up", HalfEven: "Half even" },
     },
     // FINANCE-deep P2 — workpapers + reconciliation (036/041)
     taxWp: {
@@ -4145,7 +4147,7 @@ export const en = {
       workpaperCreate: "Create workpaper",
       mappingLabel: "Mapping",
       mappingVersion: "Mapping version",
-      columns: { box: "Box", amount: "Amount", sources: "Source components", createdAt: "Created" },
+      columns: { id: "ID", jurisdiction: "Jurisdiction", box: "Box", amount: "Amount", sources: "Source components", createdAt: "Created" },
       sourceCount: "{count} source component(s)",
       total: "Mapped total",
       reconTitle: "Reconciliation (041)",
@@ -4158,6 +4160,7 @@ export const en = {
       flagMissing: "missing",
       flagDuplicate: "duplicate",
       empty: "No workpapers for this period yet.",
+      mappingsEmpty: "No return mappings yet — add the first one.",
       emptyPeriod: "Create a workpaper first — reconciliation compares against the latest snapshot.",
       loadFailed: "Could not load workpapers or mappings.",
       actionFailed: "The change was not saved.",

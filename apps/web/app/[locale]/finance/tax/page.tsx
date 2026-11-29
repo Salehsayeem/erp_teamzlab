@@ -272,7 +272,7 @@ export default function TaxPage() {
                             { key: "id", label: f.columns.id, mono: true, render: (p) => p.id },
                             { key: "rate", label: f.columns.rate, mono: true, render: (p) => `${p.ratePct}%` },
                             { key: "from", label: f.columns.from, mono: true, render: (p) => p.effectiveFrom },
-                            { key: "status", label: f.columns.status, render: (p) => <Badge tone={statusTone(p.status)}>{p.status}</Badge> },
+                            { key: "status", label: f.columns.status, render: (p) => <Badge tone={statusTone(p.status)}>{f.statuses[p.status as keyof typeof f.statuses] ?? p.status}</Badge> },
                             { key: "preparedBy", label: f.columns.preparedBy, render: (p) => p.preparedBy },
                             { key: "approvedBy", label: f.columns.approvedBy, render: (p) => p.approvedBy ?? "—" },
                             { key: "revision", label: f.columns.revision, mono: true, render: (p) => p.publishedRevisionId ?? "—" },
@@ -315,7 +315,8 @@ export default function TaxPage() {
             <p>{f.approveBody
               .replace("{id}", approving.id)
               .replace("{code}", selected.code)
-              .replace("{rate}", `${approving.ratePct}%`)
+              // the en/bn templates already carry the % sign after {rate}
+              .replace("{rate}", String(approving.ratePct))
               .replace("{from}", approving.effectiveFrom)}</p>
             <div className="row-actions">
               <Button variant="secondary" onClick={() => setApproving(null)}>{t.common.cancel}</Button>
