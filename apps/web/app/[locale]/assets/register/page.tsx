@@ -5,7 +5,7 @@ import Link from "next/link";
 import { useParams } from "next/navigation";
 import { getDictionary, isLocale, type Locale } from "@/lib/i18n";
 import { fetchAssets, createAsset, type Asset } from "@/lib/services/assets";
-import { fmtDate } from "@/lib/format";
+import { fmtDay, fmtMoney } from "@/lib/format";
 import { useAuth } from "@/hooks/useAuth";
 import {
   Badge,
@@ -52,8 +52,8 @@ export default function AssetRegisterPage() {
     if (!token) return;
     setFormError(null);
     const cost = Number(form.cost);
-    if (!form.tag.trim() || !form.name.trim() || !form.category.trim()) { setFormError(a.fields.tag); return; }
-    if (!Number.isFinite(cost) || cost <= 0) { setFormError(t.common.retry + ": " + a.fields.cost); return; }
+    if (!form.tag.trim() || !form.name.trim() || !form.category.trim()) { setFormError(a.validation.requiredFields); return; }
+    if (!Number.isFinite(cost) || cost <= 0) { setFormError(a.validation.costInvalid); return; }
     setCreating(true);
     const res = await createAsset(token, {
       tag: form.tag.trim(), serial: form.serial.trim(), name: form.name.trim(),
@@ -112,10 +112,10 @@ export default function AssetRegisterPage() {
               { key: "tag", label: a.columns.tag, mono: true, render: (x) => x.tag },
               { key: "name", label: a.columns.name, render: (x) => x.name },
               { key: "category", label: a.columns.category, render: (x) => x.category },
-              { key: "cost", label: a.columns.cost, mono: true, render: (x) => x.cost.toFixed(2) },
-              { key: "bookValue", label: a.columns.bookValue, mono: true, render: (x) => x.bookValue.toFixed(2) },
-              { key: "status", label: a.columns.status, render: (x) => <Badge tone={statusToneSafe(x.status)}>{x.status}</Badge> },
-              { key: "createdAt", label: a.columns.id, render: (x) => <span className="t-caption">{fmtDate(x.createdAt, locale)}</span> },
+              { key: "cost", label: a.columns.cost, mono: true, render: (x) => fmtMoney(x.cost, locale, "BDT") },
+              { key: "bookValue", label: a.columns.bookValue, mono: true, render: (x) => fmtMoney(x.bookValue, locale, "BDT") },
+              { key: "status", label: a.columns.status, render: (x) => <Badge tone={statusToneSafe(x.status)}>{assetStatusLabel(t, x.status)}</Badge> },
+              { key: "createdAt", label: a.columns.createdAt, render: (x) => <span className="t-caption">{fmtDay(x.createdAt, locale)}</span> },
               { key: "open", label: a.columns.open, render: (x) => (
                 <Link className="link" href={`/${locale}/assets/register/${x.id}`}>{a.columns.open}</Link>
               ) },
@@ -133,4 +133,10 @@ function statusToneSafe(status: string): "success" | "muted" | "warning" | "dang
   if (status === "Disposed") return "danger";
   if (status === "Cip") return "warning";
   return "muted";
+}
+
+// asset status enums are a closed API set — dict label wins, unknown future values render raw
+function assetStatusLabel(t: ReturnType<typeof getDictionary>, status: string): string {
+  const labels = t.assets.status as Record<string, string>;
+  return labels[status] ?? status;
 }

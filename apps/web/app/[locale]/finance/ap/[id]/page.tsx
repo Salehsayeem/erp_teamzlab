@@ -4,7 +4,6 @@ import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { useParams } from "next/navigation";
 import { getDictionary, isLocale, type Locale } from "@/lib/i18n";
-import { fetchMe } from "@/lib/services/api";
 import {
   approveSupplierInvoice,
   fetchSupplierInvoice,
@@ -16,30 +15,11 @@ import {
   type SupplierInvoiceRow,
 } from "@/lib/services/finance";
 import { useAuth } from "@/hooks/useAuth";
+import { hasPermission, usePermissions } from "@/hooks/usePermissions";
 import { fmtDay, fmtMoney, fmtNumber } from "@/lib/format";
 import { Badge, Button, ErrorState, Input, LoadingSkeleton, Modal, Table } from "@/components/uikit";
 
 type Phase = "loading" | "error" | "success";
-
-// resolve /me once so gated controls follow the mfg _lib idiom: null permissions
-// (unresolved) → disabled, never enabled by default; false → hidden.
-function usePermissions(token: string | null): string[] | null {
-  const [permissions, setPermissions] = useState<string[] | null>(null);
-  useEffect(() => {
-    if (!token) return;
-    let cancelled = false;
-    void fetchMe(token).then((res) => {
-      if (!cancelled && res.ok) setPermissions(res.data.permissions);
-    });
-    return () => { cancelled = true; };
-  }, [token]);
-  return permissions;
-}
-
-function hasPermission(permissions: string[] | null, perm: string): boolean | null {
-  if (permissions === null) return null;
-  return permissions.includes(perm) || permissions.includes("*");
-}
 
 function fill(template: string, values: Record<string, string>): string {
   return Object.entries(values).reduce(

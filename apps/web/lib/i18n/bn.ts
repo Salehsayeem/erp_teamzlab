@@ -101,6 +101,7 @@ export const bn: Dict = {
       finance: "অর্থ কর্মকর্তা",
       financeChecker: "অর্থ চেকার",
       assets: "সম্পদ কর্মকর্তা",
+      assetsChecker: "সম্পদ চেকার",
       sales: "বিক্রয় কর্মকর্তা",
       hr: "এইচআর কর্মকর্তা",
       mfg: "উৎপাদন কর্মকর্তা",
@@ -211,6 +212,7 @@ export const bn: Dict = {
     empty: "এখনও কোনো জাবেদা নেই।",
     loadFailed: "জাবেদা লোড করা যায়নি।",
     actionFailed: "জাবেদা রিভার্স করা যায়নি।",
+    reversed: "{id}-এর রিভার্সাল {reversal} হিসেবে পোস্ট হয়েছে।",
   },
   inventory: {
     overview: {
@@ -4245,7 +4247,7 @@ export const bn: Dict = {
       matchTitle: "দ্বি-মাত্রিক ম্যাচ",
       matchButton: "ম্যাচ চালান",
       matchColumns: {
-        po: "PO",
+        po: "ক্রয়াদেশ",
         invoiced: "চালানিত পরিমাণ",
         accepted: "গৃহীত পরিমাণ",
         ordered: "অর্ডারকৃত পরিমাণ",
@@ -4328,6 +4330,7 @@ export const bn: Dict = {
       loadFailed: "পেমেন্ট বোর্ডগুলো লোড করা যায়নি।",
       actionFailed: "পরিবর্তনটি সংরক্ষিত হয়নি।",
       invalidInput: "ব্যাংক অ্যাকাউন্ট যাচাই করুন।",
+      released: "ব্যাচ {id} প্রোভাইডারে পাঠানো হয়েছে।",
       statuses: { Proposed: "প্রস্তাবিত", Approved: "অনুমোদিত", Invalidated: "বাতিল", Released: "রিলিজড" },
       outcomes: { Submitted: "দাখিল", Accepted: "গৃহীত", Rejected: "প্রত্যাখ্যাত", Settled: "নিষ্পত্তি", Returned: "প্রত্যাবর্তিত", Unknown: "অজানা" },
       cancel: "বাতিল",
@@ -4534,6 +4537,11 @@ export const bn: Dict = {
   // ASSETS-deep ওয়েভ নেমস্পেস (P1: রেজিস্টার, অবচয় রান, বই) — পরের স্লাইসগুলোতে
   // counts/recon/projects/billing/service সাবনেমস্পেস যুক্ত হবে
   assets: {
+    // API-এর বদ্ধ সেটের এনাম লেবেল (AssetStatus / বইয়ের ভিত্তি / পলিসি পদ্ধতি) — শুধু দেখানোর জন্য;
+    // ফর্ম কাঁচা এনাম মানই পাঠায়
+    status: { Cip: "চলমান নির্মাণ (সিআইপি)", Draft: "খসড়া", Active: "চালু", Disposed: "নিষ্ক্রিয়কৃত" },
+    basis: { corporate: "করপোরেট", tax: "ট্যাক্স" },
+    method: { StraightLine: "স্ট্রেট-লাইন", ReducingBalance: "রিডিউসিং-ব্যালেন্স" },
     register: {
       title: "স্থির সম্পদ রেজিস্টার",
       subtitle: "বইভিত্তিক মান, শিডিউল ও মেকার-চেকড ইভেন্টসহ সম্পদ (ERP-ASSETS-041..048)।",
@@ -4542,6 +4550,10 @@ export const bn: Dict = {
       empty: "এখনো কোনো সম্পদ নেই — নিচে প্রথমটি তৈরি করুন।",
       createTitle: "সম্পদ তৈরি করুন (ড্রাফট)",
       submit: "সম্পদ তৈরি করুন",
+      validation: {
+        requiredFields: "ট্যাগ, নাম ও শ্রেণি পূরণ করুন।",
+        costInvalid: "কস্ট শূন্যের বেশি একটি সংখ্যা হতে হবে।",
+      },
       fields: {
         tag: "ট্যাগ",
         serial: "সিরিয়াল",
@@ -4559,6 +4571,7 @@ export const bn: Dict = {
         bookValue: "বই-মান",
         status: "অবস্থা",
         open: "বিস্তারিত",
+        createdAt: "তৈরি",
       },
       detail: {
         overview: "সারসংক্ষেপ",
@@ -4592,6 +4605,16 @@ export const bn: Dict = {
         pending: "অপেক্ষমাণ পুনর্মূল্যায়ন",
         noEvents: "এখনো কোনো ইভেন্ট নেই।",
         scheduleEmpty: "এই বইয়ের জন্য এখনো কোনো শিডিউল লাইন নেই।",
+        scheduleLoadFailed: "এই বইয়ের শিডিউল লোড করা যায়নি।",
+        proposed: "{id} প্রস্তাব করা হয়েছে — চেকারের অনুমোদনের অপেক্ষায়।",
+        approvedEvent: "ইভেন্ট {id} অনুমোদিত — জাবেদা {journal} পোস্ট হয়েছে।",
+        confirmApproveEvent: "এই অপেক্ষমাণ ইভেন্ট অনুমোদন করবেন? অনুমোদনে জাবেদা পোস্ট হয় এবং সম্পদে পরিবর্তন প্রয়োগ হয়।",
+        titles: {
+          capitalize: "ক্যাপিটালাইজ নিশ্চিত করুন",
+          transfer: "স্থানান্তর নিশ্চিত করুন",
+          impair: "ইমপেয়ার নিশ্চিত করুন",
+          dispose: "ডিসপোজাল নিশ্চিত করুন",
+        },
         period: "পিরিয়ড",
         basis: "ভিত্তি",
         version: "পদ্ধতির সংস্করণ",
@@ -4646,6 +4669,8 @@ export const bn: Dict = {
       fixturesNote:
         "রায় Q-A1: করপোরেট + ট্যাক্স বই; স্ট্রেট-লাইন বা রিডিউসিং-ব্যালেন্স পদ্ধতি, শুধু-সংযোজনযোগ্য কার্যকর-তারিখযুক্ত সংস্করণ (ইউনিট-অব-প্রোডাকশন স্থগিত)। গোল্ডেন ফিক্সচার: SL ১০.০০, ৩ মাসে → ৩.৩৩ + ৩.৩৩ + ৩.৩৪; রিডিউসিং ব্যালেন্স ১,০০০-তে মাসিক ১০%, ১০% রেসিডিউয়াল → ৯০০ অবচয়যোগ্য ভিত্তি।",
       empty: "কোনো বই কনফিগার করা নেই।",
+      bookCreated: "{code} বই তৈরি হয়েছে।",
+      policyAdded: "{code}-এ পলিসি সংস্করণ যোগ হয়েছে।",
       columns: {
         code: "কোড",
         name: "নাম",

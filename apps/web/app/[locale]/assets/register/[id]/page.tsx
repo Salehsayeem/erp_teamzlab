@@ -7,16 +7,20 @@ import {
   fetchAsset, fetchBooks, fetchSchedules, fetchLifeReassessments,
   capitalizeAsset, approveCapitalization, transferAsset, impairAsset, approveImpairment,
   disposeAsset, approveDisposal, proposeLifeReassessment, approveLifeReassessment, createTaxProfile,
-  type Asset, type AssetBook, type AssetDetail, type BookSchedules, type LifeReassessment,
+  type AssetEvent, type AssetBook, type AssetDetail, type BookSchedules, type LifeReassessment,
 } from "@/lib/services/assets";
-import { fmtDate } from "@/lib/format";
+import { fmtDay, fmtMoney } from "@/lib/format";
 import { useAuth } from "@/hooks/useAuth";
+import { hasPermission, usePermissions } from "@/hooks/usePermissions";
 import {
   Badge, Button, EmptyState, ErrorState, Input, LoadingSkeleton, Modal, Select, Table, Tabs,
 } from "@/components/uikit";
 
 type Phase = "loading" | "error" | "success";
 type Mode = "idle" | "capitalize" | "transfer" | "impair" | "dispose";
+
+// event types that carry a maker-checker approval (transfer posts immediately, no pending state)
+const PENDING_APPROVABLE = ["capitalize", "impair", "dispose"] as const;
 
 // ASSETS-deep P1 (brief §1 screen 14): asset detail — per-book schedule tabs, the events
 // timeline, and the maker-checked actions. Every binding action confirms through a Modal
@@ -28,10 +32,13 @@ export default function AssetDetailPage() {
   const a = t.assets.register.detail;
   const { token, ready } = useAuth(locale);
   const id = decodeURIComponent(params.id);
+  const permissions = usePermissions(token);
+  const canApprove = hasPermission(permissions, "assets:approve");
 
   const [detail, setDetail] = useState<AssetDetail | null>(null);
   const [books, setBooks] = useState<AssetBook[] | null>(null);
   const [schedules, setSchedules] = useState<BookSchedules | null>(null);
+  const [schedError, setSchedError] = useState(false);
   const [lras, setLras] = useState<LifeReassessment[] | null>(null);
   const [activeBook, setActiveBook] = useState<string>("");
   const [phase, setPhase] = useState<Phase>("loading");
@@ -52,6 +59,7 @@ export default function AssetDetailPage() {
   const [profileVersion, setProfileVersion] = useState("");
   const [pendingApprove, setPendingApprove] = useState<LifeReassessment | null>(null);
   const [pendingDispose, setPendingDispose] = useState<string | null>(null); // disposal event id awaiting confirm
+  const [pendingEvent, setPendingEvent] = useState<AssetEvent | null>(null);
   const [disposalPreview, setDisposalPreview] = useState<string | null>(null);
 
   const load = useCallback(async () => {
@@ -67,7 +75,9 @@ export default function AssetDetailPage() {
       fetchSchedules(token, id, (activeBook || firstBook) || undefined),
       fetchLifeReassessments(token, id),
     ]);
-    setSchedules(s.ok ? s.data : null);
+    // schedules fetch failure is its own state — an endless skeleton is not an error state (item 1)
+    if (s.ok) { setSchedules(s.data); setSchedError(false); }
+    else { setSchedules(null); setSchedError(true); }
     setLras(l.ok ? l.data : []);
     setPhase("success");
   }, [token, id, activeBook]);
@@ -88,16 +98,24 @@ export default function AssetDetailPage() {
     await load();
   }
 
+  // capitalize/impair propose → pending event; the assets:approve holder approves from the
+  // timeline (SEED DIRECTION: U-016 maker proposes, U-005 approves). No same-user auto-approval.
+  async function proposeOnly(
+    propose: () => Promise<{ ok: boolean; message?: string; data?: { event: AssetEvent } }>,
+  ) {
+    setBusy(true);
+    const res = await propose();
+    setBusy(false);
+    setMode("idle");
+    if (!res.ok) { fail(res as { ok: false; code: string; message: string }); return; }
+    setBanner(a.proposed.replace("{id}", res.data?.event.id ?? ""));
+    await load();
+  }
+
   async function submitCapitalize() {
     const v = Number(amount);
     if (!Number.isFinite(v) || v <= 0) { setBanner(`${a.actions}: ${a.amount}`); return; }
-    const proposed = await capitalizeAsset(token ?? "", id, { sourceProjectId: null, amount: v }, `CAP-${crypto.randomUUID()}`);
-    if (!proposed.ok) { fail(proposed); return; }
-    // maker-checker: the proposal is pending until a checker approves — surface the event id
-    await runAction(async () => {
-      const r = await approveCapitalization(token ?? "", id, proposed.data.event.id);
-      return r.ok ? { ok: true } : { ok: false, message: r.message };
-    });
+    await proposeOnly(() => capitalizeAsset(token ?? "", id, { sourceProjectId: null, amount: v }, `CAP-${crypto.randomUUID()}`));
   }
 
   async function submitDispose() {
@@ -107,14 +125,16 @@ export default function AssetDetailPage() {
     if (!proposed.ok) { fail(proposed); return; }
     const p = proposed.data.preview;
     setDisposalPreview(
-      `${p.outcome}: ${p.gainLoss.toFixed(2)} · ${a.bookValue}: ${p.carryingValue.toFixed(2)} · ${a.proceeds}: ${p.proceeds.toFixed(2)}`);
+      `${p.outcome}: ${fmtMoney(p.gainLoss, locale, "BDT")} · ${a.bookValue}: ${fmtMoney(p.carryingValue, locale, "BDT")} · ${a.proceeds}: ${fmtMoney(p.proceeds, locale, "BDT")}`);
     setPendingDispose(proposed.data.event.id);
     setMode("idle");
   }
 
   async function confirmDispose() {
     if (!pendingDispose) return;
+    setBusy(true);
     const r = await approveDisposal(token ?? "", id, pendingDispose);
+    setBusy(false);
     setPendingDispose(null);
     setDisposalPreview(null);
     if (!r.ok) { fail(r); return; }
@@ -124,12 +144,35 @@ export default function AssetDetailPage() {
   async function submitImpair() {
     const v = Number(amount);
     if (!Number.isFinite(v) || v <= 0) { setBanner(`${a.actions}: ${a.amount}`); return; }
-    const proposed = await impairAsset(token ?? "", id, { amount: v, reason }, `IMP-${crypto.randomUUID()}`);
-    if (!proposed.ok) { fail(proposed); return; }
-    await runAction(async () => {
-      const r = await approveImpairment(token ?? "", id, proposed.data.event.id);
-      return r.ok ? { ok: true } : { ok: false, message: r.message };
-    });
+    await proposeOnly(() => impairAsset(token ?? "", id, { amount: v, reason }, `IMP-${crypto.randomUUID()}`));
+  }
+
+  // item 8: the modals shared amount/proceeds/reason — openMode resets them so impair no
+  // longer inherits dispose's leftover reason (click-through finding 11)
+  function openMode(m: Mode): void {
+    setMode(m);
+    setAmount("");
+    setProceeds("");
+    setReason("");
+  }
+
+  // route a pending timeline event to its approve endpoint by eventType (item 2)
+  async function approveEventDispatch(event: AssetEvent) {
+    if (event.eventType === "capitalize") return approveCapitalization(token ?? "", id, event.id);
+    if (event.eventType === "impair") return approveImpairment(token ?? "", id, event.id);
+    if (event.eventType === "dispose") return approveDisposal(token ?? "", id, event.id);
+    return { ok: false as const, code: "ERROR", message: `Unsupported event type ${event.eventType}` };
+  }
+
+  async function approveEvent() {
+    if (!pendingEvent) return;
+    setBusy(true);
+    const r = await approveEventDispatch(pendingEvent);
+    setBusy(false);
+    setPendingEvent(null);
+    if (!r.ok) { fail(r); return; }
+    setBanner(a.approvedEvent.replace("{id}", r.data.event.id).replace("{journal}", r.data.event.journalId || "—"));
+    await load();
   }
 
   async function submitTransfer() {
@@ -177,8 +220,20 @@ export default function AssetDetailPage() {
     setPendingApprove(null);
     if (!r.ok) { fail(r); return; }
     const v = r.data.variance.find((x) => Number(x.variance) !== 0);
-    setBanner(`${a.pending}: ${row.id} — ${r.data.prior.usefulLifeMonths}→${r.data.revised.usefulLifeMonths}${v ? ` (${v.periodId}: ${v.priorAmount.toFixed(2)}→${v.revisedAmount.toFixed(2)})` : ""}`);
+    setBanner(`${a.pending}: ${row.id} — ${r.data.prior.usefulLifeMonths}→${r.data.revised.usefulLifeMonths}${v ? ` (${v.periodId}: ${fmtMoney(v.priorAmount, locale, "BDT")}→${fmtMoney(v.revisedAmount, locale, "BDT")})` : ""}`);
     await load();
+  }
+
+  // closed asset-status enums route through the dict; unknown future values render raw
+  function assetLabel(status: string): string {
+    const labels = t.assets.status as Record<string, string>;
+    return labels[status] ?? status;
+  }
+
+  // book basis enums route through the dict (bn leak fix); unknown values render raw
+  function basisLabel(basis: string): string {
+    const labels = t.assets.basis as Record<string, string>;
+    return labels[basis] ?? basis;
   }
 
   if (!ready || phase === "loading") return <LoadingSkeleton rows={8} label={t.common.loading} />;
@@ -186,18 +241,21 @@ export default function AssetDetailPage() {
   const asset = detail?.asset;
   if (!asset) return <ErrorState message={t.assets.register.loadFailed} retryLabel={t.common.retry} onRetry={() => void load()} />;
 
+  // schedule tab content: error / empty / table / loading — all four explicit (item 1)
   const bookTabs = (books ?? []).map((b) => ({
-    id: b.code, label: `${b.code} (${b.basis})`,
-    content: schedules && schedules.bookCode === b.code ? (
+    id: b.code, label: `${b.code} (${basisLabel(b.basis)})`,
+    content: schedError ? (
+      <ErrorState message={a.scheduleLoadFailed} retryLabel={t.common.retry} onRetry={() => void load()} />
+    ) : schedules && schedules.bookCode === b.code ? (
       schedules.lines.length === 0 ? <EmptyState title={a.scheduleEmpty} /> : (
         <section className="card">
           <Table
             caption={`${b.code} — ${a.books}`}
             rows={schedules.lines}
             columns={[
-              { key: "period", label: a.period, mono: true, render: (l) => `${l.periodId} (${l.periodStart})` },
-              { key: "amount", label: a.amount, mono: true, render: (l) => l.amount.toFixed(2) },
-              { key: "basis", label: a.basis, mono: true, render: (l) => l.basis.toFixed(2) },
+              { key: "period", label: a.period, mono: true, render: (l) => `${l.periodId} (${fmtDay(l.periodStart, locale)})` },
+              { key: "amount", label: a.amount, mono: true, render: (l) => fmtMoney(l.amount, locale, "BDT") },
+              { key: "basis", label: a.basis, mono: true, render: (l) => fmtMoney(l.basis, locale, "BDT") },
               { key: "version", label: a.version, mono: true, render: (l) => l.methodVersion },
               { key: "posted", label: a.posted, render: (l) => l.posted
                 ? <Badge tone="success">{`${a.posted} · ${l.journalId ?? ""}`}</Badge>
@@ -219,12 +277,12 @@ export default function AssetDetailPage() {
       <section className="card">
         <h2 className="t-title">{a.overview}</h2>
         <div className="form">
-          <span>{a.cost}: <strong className="mono">{asset.cost.toFixed(2)}</strong></span>
-          <span>{a.accumulated}: <strong className="mono">{asset.accumulatedDepreciation.toFixed(2)}</strong></span>
-          <span>{a.bookValue}: <strong className="mono">{asset.bookValue.toFixed(2)}</strong></span>
-          <span>{a.status}: <Badge tone={asset.status === "Active" ? "success" : asset.status === "Disposed" ? "danger" : "muted"}>{asset.status}</Badge></span>
+          <span>{a.cost}: <strong className="mono">{fmtMoney(asset.cost, locale, "BDT")}</strong></span>
+          <span>{a.accumulated}: <strong className="mono">{fmtMoney(asset.accumulatedDepreciation, locale, "BDT")}</strong></span>
+          <span>{a.bookValue}: <strong className="mono">{fmtMoney(asset.bookValue, locale, "BDT")}</strong></span>
+          <span>{a.status}: <Badge tone={asset.status === "Active" ? "success" : asset.status === "Disposed" ? "danger" : "muted"}>{assetLabel(asset.status)}</Badge></span>
           <span>{a.location}: <span className="mono">{asset.locationId}</span></span>
-          <span>{a.inService}: <span className="mono">{asset.inServiceDate ? fmtDate(asset.inServiceDate, locale) : "—"}</span></span>
+          <span>{a.inService}: <span className="mono">{asset.inServiceDate ? fmtDay(asset.inServiceDate, locale) : "—"}</span></span>
         </div>
       </section>
       <Tabs
@@ -236,10 +294,10 @@ export default function AssetDetailPage() {
       <section className="card">
         <h2 className="t-title">{a.actions}</h2>
         <div className="row-actions">
-          <Button onClick={() => setMode("capitalize")}>{a.capitalize}</Button>
-          <Button variant="secondary" onClick={() => setMode("transfer")}>{a.transfer}</Button>
-          <Button variant="secondary" onClick={() => setMode("impair")}>{a.impair}</Button>
-          <Button variant="danger" onClick={() => setMode("dispose")}>{a.dispose}</Button>
+          <Button onClick={() => openMode("capitalize")}>{a.capitalize}</Button>
+          <Button variant="secondary" onClick={() => openMode("transfer")}>{a.transfer}</Button>
+          <Button variant="secondary" onClick={() => openMode("impair")}>{a.impair}</Button>
+          <Button variant="danger" onClick={() => openMode("dispose")}>{a.dispose}</Button>
         </div>
       </section>
       <section className="card">
@@ -262,7 +320,7 @@ export default function AssetDetailPage() {
           <ul>
             {(lras ?? []).filter((r) => r.status === "Pending").map((r) => (
               <li key={r.id}>
-                <span className="mono">{r.id}</span> · {r.effectiveFrom} · {r.newUsefulLifeMonths}m · {r.reason}{" "}
+                <span className="mono">{r.id}</span> · {fmtDay(r.effectiveFrom, locale)} · {r.newUsefulLifeMonths}m · {r.reason}{" "}
                 <Button small onClick={() => setPendingApprove(r)}>{a.approve}</Button>
               </li>
             ))}
@@ -274,7 +332,7 @@ export default function AssetDetailPage() {
         <div className="form">
           <Select id="atp-book" label={a.bookCode} value={bookCode} onChange={(e) => setBookCode(e.target.value)}
             placeholder="—"
-            options={(books ?? []).filter((b) => b.basis === "tax").map((b) => ({ value: b.code, label: `${b.code} (${b.basis})` }))} />
+            options={(books ?? []).filter((b) => b.basis === "tax").map((b) => ({ value: b.code, label: `${b.code} (${basisLabel(b.basis)})` }))} />
           <Input id="atp-jurisdiction" label={a.jurisdiction} value={jurisdiction}
             onChange={(e) => setJurisdiction(e.target.value)} />
           <Input id="atp-version" label={a.profileVersion} className="input mono" value={profileVersion}
@@ -292,14 +350,20 @@ export default function AssetDetailPage() {
           <ul>
             {(detail?.events ?? []).map((e) => (
               <li key={e.id}>
-                <span className="mono">{fmtDate(e.at, locale)}</span> · {e.eventType} · <span className="mono">{e.amount.toFixed(2)}</span> · {e.state}
+                <span className="mono">{fmtDay(e.at, locale)}</span> · {e.eventType} · <span className="mono">{fmtMoney(e.amount, locale, "BDT")}</span> · {e.state}
                 {e.journalId ? ` · ${a.journal}: ${e.journalId}` : ""}
+                {e.state === "Pending" && (PENDING_APPROVABLE as readonly string[]).includes(e.eventType) ? (
+                  <>
+                    {" "}
+                    <Button small disabled={canApprove === null} onClick={() => setPendingEvent(e)}>{a.approve}</Button>
+                  </>
+                ) : null}
               </li>
             ))}
           </ul>
         )}
       </section>
-      <Modal open={mode !== "idle"} onClose={() => setMode("idle")} title={a.actions} closeLabel={t.common.cancel} busy={busy}>
+      <Modal open={mode !== "idle"} onClose={() => setMode("idle")} title={(a.titles as Record<string, string>)[mode] ?? a.actions} closeLabel={t.common.cancel} busy={busy}>
         <div className="stack">
           {mode === "capitalize" ? (
             <>
@@ -354,7 +418,7 @@ export default function AssetDetailPage() {
         </div>
       </Modal>
       <Modal open={pendingDispose !== null} onClose={() => { setPendingDispose(null); setDisposalPreview(null); }}
-        title={a.dispose} closeLabel={t.common.cancel} busy={busy}>
+        title={a.titles.dispose} closeLabel={t.common.cancel} busy={busy}>
         <div className="stack">
           <p>{a.confirmDispose}</p>
           {disposalPreview ? <p className="mono">{disposalPreview}</p> : null}
@@ -372,6 +436,18 @@ export default function AssetDetailPage() {
             <div className="row-actions">
               <Button variant="secondary" onClick={() => setPendingApprove(null)}>{t.common.cancel}</Button>
               <Button loading={busy} disabled={busy} onClick={() => void approveReassessment(pendingApprove)}>{a.approve}</Button>
+            </div>
+          </div>
+        ) : null}
+      </Modal>
+      <Modal open={pendingEvent !== null} onClose={() => setPendingEvent(null)} title={pendingEvent ? (a.titles as Record<string, string>)[pendingEvent.eventType] ?? a.actions : a.actions} closeLabel={t.common.cancel} busy={busy}>
+        {pendingEvent ? (
+          <div className="stack">
+            <p>{a.confirmApproveEvent}</p>
+            <p className="mono">{pendingEvent.id} · {pendingEvent.eventType} · {fmtMoney(pendingEvent.amount, locale, "BDT")}</p>
+            <div className="row-actions">
+              <Button variant="secondary" onClick={() => setPendingEvent(null)}>{t.common.cancel}</Button>
+              <Button loading={busy} disabled={busy} onClick={() => void approveEvent()}>{a.approve}</Button>
             </div>
           </div>
         ) : null}
