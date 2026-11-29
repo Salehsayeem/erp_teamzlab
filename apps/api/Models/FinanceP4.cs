@@ -40,7 +40,8 @@ public record ReceiptAllocation(string Id, string TenantId, string LegalEntityId
 // 018: one reconciliation batch per (entity, subledger, control account, period) attempt — the
 // stored per-currency totals are the snapshot the marker certifies; exceptions are the
 // line-level report. Status is an EF concurrency token (Pending → Reconciled).
-public enum GlSubledger { Ar }
+// Ap joined post-union (018 "by ledger"): the P3 approval journals are the AP posting events.
+public enum GlSubledger { Ar, Ap }
 public enum GlReconStatus { Pending, Reconciled }
 
 public record GlReconciliation(string Id, string TenantId, string LegalEntityId, GlSubledger Subledger,

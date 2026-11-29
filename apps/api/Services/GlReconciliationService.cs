@@ -11,7 +11,8 @@ namespace Erp.Api.Services;
 // certifies. A mismatch refuses mark-reconciled with the line-level exception report (018 AC2);
 // a legitimate timing difference (subledger document whose finance leg has not landed) stays
 // Pending — never mislabeled complete. gl:write gates everything (018 lives with R-FIN; it is
-// the 063 close-gate evidence).
+// the 063 close-gate evidence). Post-union: the AP ledger joined (018 "by ledger") — the P3
+// approval journals are the AP posting events, mirrored on the same Diff semantics as AR.
 public sealed class GlReconciliationService(ErpDbContext db, EntityContext ec, INumberSeries numbers,
     IAuditRepository audit) : IGlReconciliationService
 {
@@ -49,7 +50,7 @@ public sealed class GlReconciliationService(ErpDbContext db, EntityContext ec, I
         if (!user.Has("gl:write")) return (null, "FORBIDDEN", "gl:write permission required.");
         if (!Enum.TryParse<GlSubledger>(request.Subledger, ignoreCase: true, out var subledger))
             return (null, "VALIDATION_ERROR",
-                $"subledger '{request.Subledger}' is not a supported subledger family (AR — AP and asset sources land with their own close phases).");
+                $"subledger '{request.Subledger}' is not a supported subledger family (AR and AP — asset sources land with their own close phase).");
         if (Guards.Check(request.ControlAccount, "ControlAccount", 20) is { } accountError)
             return (null, "VALIDATION_ERROR", accountError);
         var period = db.FiscalPeriods.FirstOrDefault(p =>
@@ -79,13 +80,14 @@ public sealed class GlReconciliationService(ErpDbContext db, EntityContext ec, I
         return (BatchView(batch), null, null);
     }
 
-    // subledger side (AR): the expected control-account line of every document dated in the
+    // subledger side (AR/AP): the expected control-account line of every document dated in the
     // period; GL side: every actual posted line on the control account in the period.
     // AR documents post into the source invoice's period, so both legs share the window.
     private (List<ReconEntry> subledger, List<ReconEntry> gl) CollectEntries(
         GlSubledger subledger, string controlAccount, DateOnly from, DateOnly to)
     {
         var sub = new List<ReconEntry>();
+        if (subledger == GlSubledger.Ap) return (ApEntries(from, to), GlLines(controlAccount, from, to));
         if (subledger != GlSubledger.Ar) return (sub, GlLines(controlAccount, from, to));
 
         var invoices = db.Invoices
@@ -129,6 +131,27 @@ public sealed class GlReconciliationService(ErpDbContext db, EntityContext ec, I
                 x.Allocation.SettledCurrency ?? x.Allocation.Currency, "allocation"));
         }
         return (sub, GlLines(controlAccount, from, to));
+    }
+
+    // subledger side (AP, post-union 018): the expected 2100 control credit of every APPROVED
+    // supplier invoice — approval is the posting event (the P3 journal posts Dr expense + input
+    // VAT 1450 / Cr AP 2100 at the invoice date), so the window follows the journal's
+    // EffectiveDate exactly like the P4 allocation re-anchor. Settled invoices keep their posted
+    // AP credit until a payment journal lands (P3 posts none), so they stay in the ledger. An
+    // approved payable with no journal yet is the timing difference: it anchors at its tax point
+    // and Diff labels it subledger_unmatched pending the finance leg.
+    private List<ReconEntry> ApEntries(DateOnly from, DateOnly to)
+    {
+        var invoices = db.SupplierInvoices
+            .Where(i => i.TenantId == ec.TenantId && i.LegalEntityId == ec.EntityId
+                && (i.Status == SupplierInvoiceStatus.Approved || i.Status == SupplierInvoiceStatus.Settled))
+            .OrderBy(i => i.Id).ToList()
+            .Select(i => new { Invoice = i, Posted = i.JournalId is null
+                ? null : db.Journals.FirstOrDefault(j => j.Id == i.JournalId) })
+            .Where(x => (x.Posted?.EffectiveDate ?? x.Invoice.InvoiceDate) is { } posted
+                && posted >= from && posted <= to);
+        return invoices.Select(x => new ReconEntry(x.Invoice.JournalId, x.Invoice.Id, 0m,
+            x.Invoice.AmountTotal, x.Invoice.Currency, "supplier_invoice")).ToList();
     }
 
     private DateOnly? InvoiceDateOf(string invoiceId) => db.Invoices
