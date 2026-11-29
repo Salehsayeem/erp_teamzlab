@@ -32,8 +32,9 @@ expect_json() { # EXPR WANT LABEL
   if [ "$got" = "$2" ]; then ok "$3"; else bad "$3: expected $2 got $got"; fi
 }
 
-# stub auth: the token IS the seeded user id (admin U-001, procurement U-002, finance U-003)
-ADMIN=U-001; PROC=U-002; FIN=U-003; SALES=U-004
+# stub auth: the token IS the seeded user id (admin U-001, procurement U-002, finance U-003,
+# sales U-004, finance maker U-015)
+ADMIN=U-001; PROC=U-002; FIN=U-003; SALES=U-004; FIN2=U-015
 RUN="$(date +%s)-$RANDOM"
 SKU="SMOKE-SKU-$RUN"
 
@@ -260,8 +261,8 @@ expect_status 200 "checker issues the credit note (balanced correction journal)"
 req GET "/api/v1/credit-notes?invoiceId=$INV" "$FIN"
 expect_status 200 "GET /credit-notes (invoice history)"
 expect_json "(j.data.find(n=>n.id==='$CRN')||{}).signedImpact" "-5" "signed impact visible in both histories"
-req POST /api/v1/receipt-candidates "$FIN" '{"customerId":"'"$CUS"'","bankRef":"SMOKE-P4-BANK-'"$RUN"'","amount":10,"currency":"BDT","valueDate":"'"$(date +%F)"'","channel":"bank-transfer"}'
-expect_status 201 "POST /receipt-candidates (finance intake view)"
+req POST /api/v1/receipt-candidates "$SALES" '{"customerId":"'"$CUS"'","bankRef":"SMOKE-P4-BANK-'"$RUN"'","amount":10,"currency":"BDT","valueDate":"'"$(date +%F)"'","channel":"bank-transfer"}'
+expect_status 201 "POST /receipt-candidates (SALES intake, Q-F8)"
 RCP=$(printf '%s' "$BODY" | jget 'j.data.id')
 req POST "/api/v1/receipt-candidates/$RCP/allocations" "$FIN" '{"invoiceId":"'"$INV"'","amount":5,"reason":"SMOKE-P4 part payment"}'
 expect_status 201 "POST allocation (Pending, identity preserved)"
@@ -287,6 +288,39 @@ case "$STATUS_IS" in
   *) bad "mark-reconciled: unexpected $STATUS_IS — $BODY";;
 esac
 
-# NOTE (P3 union): the AP capture/match/approve and payment proposal/approve/release smoke
-# steps belong to the P3 AP slice (supplier-invoices/payment-proposals endpoints do not exist
-# on the P4 branch) — the controller owns adding them at the union merge.
+say "FINANCE-deep: AP ledger + payment run (P3, post-union)"
+# maker-checker pairing: capture/match/propose as the finance maker (U-015, ap:write), approve
+# and release as R-FIN proper (U-003, ap:approve). The invoice draws the FULL earlier PO ($PO:
+# ordered 20, accepted 20 across the two receipts) at the PO price — a clean two-way match, due
+# today so the payment batch itemizes it.
+req POST /api/v1/supplier-invoices "$FIN2" "{\"supplierId\":\"$SUP\",\"supplierDocumentNo\":\"SMOKE-APV-$RUN\",\"invoiceDate\":\"$TODAY_F\",\"dueDate\":\"$TODAY_F\",\"currency\":\"BDT\",\"lines\":[{\"itemSku\":\"$SKU\",\"description\":\"Smoke AP item\",\"qty\":20,\"unitPrice\":2.5,\"accountCode\":\"5100\"}],\"poId\":\"$PO\"}"
+expect_status 201 "POST /supplier-invoices (captured as finance maker U-015)"
+APV=$(printf '%s' "$BODY" | jget 'j.data.id')
+req POST "/api/v1/supplier-invoices/$APV/matches" "$FIN2" '{"qtyTolerancePct":5,"priceTolerancePct":2}'
+expect_status 201 "POST /supplier-invoices/{id}/matches (two-way vs procurement balances)"
+expect_json 'j.data.result' "Matched" "clean match inside tolerances (20 invoiced vs 20 accepted)"
+req POST "/api/v1/supplier-invoices/$APV/approvals" "$FIN2" '{}'
+expect_status 403 "maker without ap:approve cannot approve (403, maker-checker)"
+req POST "/api/v1/supplier-invoices/$APV/approvals" "$FIN" '{}'
+expect_status 200 "checker approves the payable (posts the balanced AP journal)"
+expect_json 'j.data.status' "Approved" "payable Approved with its journal"
+
+# payments: batch from the due payable -> checker approval -> idempotent release + replay
+req POST /api/v1/payment-proposals "$FIN2" "{\"bankAccount\":\"SMOKE-BANK-$RUN\",\"asOf\":\"$TODAY_F\"}"
+expect_status 201 "POST /payment-proposals (batch built from due undisputed payables)"
+PPP=$(printf '%s' "$BODY" | jget 'j.data.id')
+expect_json "(j.data.items.some(i=>i.invoiceId==='$APV')||false)" "true" "the approved payable is itemized (023 AC1)"
+req POST "/api/v1/payment-proposals/$PPP/approvals" "$FIN2" '{}'
+expect_status 403 "maker without ap:approve cannot approve the batch (403)"
+req POST "/api/v1/payment-proposals/$PPP/approvals" "$FIN" '{}'
+expect_status 200 "checker approves the payment batch (024 maker-checker)"
+req POST "/api/v1/payment-proposals/$PPP/releases" "$FIN" '{}' "Idempotency-Key: $RUN-pay"
+expect_status 200 "POST releases (idempotent release over the provider stub)"
+PAYREF=$(printf '%s' "$BODY" | jget 'j.data.instructions[0].externalRef')
+expect_json 'j.data.status' "Released" "batch Released with provider instructions"
+req POST "/api/v1/payment-proposals/$PPP/releases" "$FIN" '{}' "Idempotency-Key: $RUN-pay"
+expect_status 200 "replay the SAME Idempotency-Key -> 200"
+expect_json 'j.data.instructions[0].externalRef' "$PAYREF" "replay returns the SAME external reference (025 AC1)"
+req GET /api/v1/payment-instructions "$FIN"
+expect_status 200 "GET /payment-instructions (execution status board)"
+expect_json "(j.data.some(i=>i.proposalId==='$PPP'&&i.externalRef==='$PAYREF')||false)" "true" "instruction on the board carries the idempotent reference"
