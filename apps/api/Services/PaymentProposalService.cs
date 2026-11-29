@@ -238,6 +238,7 @@ public sealed class PaymentProposalService(
         audit.Log(user, "revalidate", "payment_proposal", proposalId,
             $"Proposal {proposalId} revalidated by {user.Email}: {items.Count} payable(s) still due" +
             (dropped.Count == 0 ? "" : $"; dropped: {string.Join(", ", dropped)}") + ".");
+        StampItemTenancy(); // re-pricing clones item rows — the replacements need their tenancy too
         try
         {
             db.SaveChanges();
