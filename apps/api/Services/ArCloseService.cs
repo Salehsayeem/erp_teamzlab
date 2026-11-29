@@ -318,7 +318,11 @@ public sealed class ArCloseService(
         var invoice = Invoices.FirstOrDefault(i => i.Id == allocation.InvoiceId);
         if (invoice is null) return (null, "INVOICE_NOT_FOUND", "Invoice not found.");
 
-        var (guardCode, guardMsg) = FinanceGuards.EnsurePeriodOpen(db, ec, invoice.InvoiceDate);
+        // fix round 1 (I-2): the settlement journal posts at TODAY — the approval is the money
+        // moment — so the period guard checks the posting date, not the invoice's. Settling an
+        // old invoice works while its own period stays closed, and the GL leg lands in the
+        // approval month that the 018 window reads.
+        var (guardCode, guardMsg) = FinanceGuards.EnsurePeriodOpen(db, ec, DateOnly.FromDateTime(DateTime.UtcNow));
         if (guardCode is not null) return (null, guardCode, guardMsg);
         // re-check at commit: a concurrent allocation approval may have consumed the open amount
         var appliedNow = Round2((allocation.AmountSettled ?? allocation.Amount) - (allocation.ExchangeDifference ?? 0m));
@@ -327,6 +331,7 @@ public sealed class ArCloseService(
                 $"Allocation {allocation.Id} applies {appliedNow:0.00} but the invoice open was consumed by a concurrent approval.");
 
         var journal = SettlementJournal(approver, allocation, invoice.Id, $"Allocation {allocation.Id}: receipt {receiptCandidateId} settles invoice {invoice.Id}");
+        db.Journals.Add(journal); // fix round 1: the settlement leg must actually persist (the response id alone was never committed)
         var approved = allocation with { Status = AllocationStatus.Approved, ApprovedBy = approver.Id,
             ApprovedAt = DateTimeOffset.UtcNow, JournalId = journal.Id };
         db.ReceiptAllocations.Entry(allocation).CurrentValues.SetValues(approved);
@@ -481,7 +486,10 @@ public sealed class ArCloseService(
         return (approved, null, null);
     }
 
-    // shared pending-load: right kind, still Pending, preparer ≠ approver (maker-checker)
+    // shared pending-load: right kind, still Pending, preparer ≠ approver (maker-checker), and
+    // the receipt-side identity re-checked AT COMMIT — draft-time checks only see APPROVED
+    // allocations, so pending drafts can jointly over-allocate; the losing approval must write
+    // nothing (same family as the invoice-side SettledOpen guard)
     private (ReceiptAllocation?, string?, string?) LoadPending(
         CurrentUser approver, string receiptCandidateId, string allocationId,
         bool invoicesApprove, AllocationKind? kind = null)
@@ -496,6 +504,12 @@ public sealed class ArCloseService(
             return (null, "ALLOCATION_STATE_ERROR", $"Only pending allocations can be approved (current: {allocation.Status}).");
         if (allocation.PreparedBy == approver.Id)
             return (null, "ALLOCATION_STATE_ERROR", "Maker-checker: the preparer cannot approve their own allocation.");
+        var candidate = Candidates.FirstOrDefault(c => c.Id == receiptCandidateId);
+        if (candidate is null) return (null, "RECEIPT_CANDIDATE_NOT_FOUND", "Receipt candidate not found.");
+        var remainder = ReceiptRemainder(candidate);
+        if (Round2(remainder - allocation.Amount) < 0)
+            return (null, "ALLOCATION_STATE_ERROR",
+                $"Allocation {allocationId} asks for {allocation.Amount:0.00} {allocation.Currency} but receipt {receiptCandidateId} has only {remainder:0.00} {candidate.Currency} unapplied at commit; a concurrent approval consumed the remainder (applied + unapplied must equal received exactly).");
         return (allocation, null, null);
     }
 

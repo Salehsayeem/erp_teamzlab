@@ -109,16 +109,24 @@ public sealed class GlReconciliationService(ErpDbContext db, EntityContext ec, I
             sub.Add(new ReconEntry(cancellation.JournalId, cancellation.Id, 0m, cancellation.Total,
                 cancellation.Currency, "cancellation"));
 
+        // fix round 1 (I-2): the AR leg of an allocation is created by its APPROVAL (the
+        // settlement journal), so the expected-side window follows that posting event — NOT the
+        // invoice's date. A settlement approved in a later month than its invoice counts in
+        // exactly one period, and never mislabels a landed leg as a timing difference. (Credit
+        // notes and cancellations stay invoice-anchored: their journals post at the invoice date.)
         var allocations = db.ReceiptAllocations
             .Where(a => a.TenantId == ec.TenantId && a.LegalEntityId == ec.EntityId
                 && a.Kind == AllocationKind.InvoiceAllocation && a.Status == AllocationStatus.Approved)
             .ToList()
-            .Where(a => a.InvoiceId is not null && InvoiceDateOf(a.InvoiceId!) is { } d && d >= from && d <= to);
-        foreach (var allocation in allocations)
+            .Select(a => new { Allocation = a, Posted = a.JournalId is null
+                ? null : db.Journals.FirstOrDefault(j => j.Id == a.JournalId) })
+            .Where(x => x.Allocation.InvoiceId is not null && x.Posted is { } posted
+                && posted.EffectiveDate >= from && posted.EffectiveDate <= to);
+        foreach (var x in allocations)
         {
-            var applied = (allocation.AmountSettled ?? allocation.Amount) - (allocation.ExchangeDifference ?? 0m);
-            sub.Add(new ReconEntry(allocation.JournalId, allocation.Id, 0m, applied,
-                allocation.SettledCurrency ?? allocation.Currency, "allocation"));
+            var applied = (x.Allocation.AmountSettled ?? x.Allocation.Amount) - (x.Allocation.ExchangeDifference ?? 0m);
+            sub.Add(new ReconEntry(x.Allocation.JournalId, x.Allocation.Id, 0m, applied,
+                x.Allocation.SettledCurrency ?? x.Allocation.Currency, "allocation"));
         }
         return (sub, GlLines(controlAccount, from, to));
     }
