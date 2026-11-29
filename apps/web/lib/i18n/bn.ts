@@ -4114,6 +4114,7 @@ export const bn: Dict = {
       openDocs: "{from} থেকে {count}টি ওপেন ডকুমেন্ট প্রভাবিত হতে পারে।",
       zeroExemptNote: "শূন্য/অব্যাহতি ভিত্তির জন্য কারণ এবং হার ০ প্রয়োজন।",
       bases: { Standard: "স্ট্যান্ডার্ড", Zero: "শূন্য", Exempt: "অব্যাহতি" },
+      statuses: { Draft: "খসড়া", Published: "প্রকাশিত" },
     },
     // FINANCE-deep P2 — এখতিয়ার ও প্রোফাইল (033)
     taxJur: {
@@ -4160,6 +4161,7 @@ export const bn: Dict = {
       actionFailed: "পরিবর্তনটি সংরক্ষিত হয়নি।",
       invalidInput: "কোড, নাম ও দেশ যাচাই করুন।",
       treatments: { Standard: "স্ট্যান্ডার্ড", Reduced: "হ্রাস", Zero: "শূন্য", Exempt: "অব্যাহতি", Withholding: "উত্স-কর" },
+      roundings: { HalfUp: "হাফ আপ", HalfEven: "হাফ ইভেন" },
     },
     // FINANCE-deep P3 AP (019-026)
     ap: {
@@ -4310,7 +4312,7 @@ export const bn: Dict = {
       workpaperCreate: "ওয়ার্কপেপার তৈরি করুন",
       mappingLabel: "ম্যাপিং",
       mappingVersion: "ম্যাপিং সংস্করণ",
-      columns: { box: "বক্স", amount: "পরিমাণ", sources: "উত্স উপাদান", createdAt: "তৈরি হয়েছে" },
+      columns: { id: "আইডি", jurisdiction: "এখতিয়ার", box: "বক্স", amount: "পরিমাণ", sources: "উত্স উপাদান", createdAt: "তৈরি হয়েছে" },
       sourceCount: "{count}টি উত্স উপাদান",
       total: "ম্যাপ করা মোট",
       reconTitle: "রিকনসিলিয়েশন (041)",
@@ -4323,6 +4325,7 @@ export const bn: Dict = {
       flagMissing: "অনুপস্থিত",
       flagDuplicate: "ডুপ্লিকেট",
       empty: "এই পিরিয়ন্ডের জন্য এখনো কোনো ওয়ার্কপেপার নেই।",
+      mappingsEmpty: "এখনো কোনো রিটার্ন ম্যাপিং নেই — প্রথমটি যোগ করুন।",
       emptyPeriod: "প্রথমে একটি ওয়ার্কপেপার তৈরি করুন — রিকনসিলিয়েশন সর্বশেষ স্ন্যাপশটের সাথে তুলনা করে।",
       loadFailed: "ওয়ার্কপেপার বা ম্যাপিং লোড করা যায়নি।",
       actionFailed: "পরিবর্তনটি সংরক্ষিত হয়নি।",

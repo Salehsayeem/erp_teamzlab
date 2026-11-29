@@ -221,7 +221,7 @@ public sealed class TaxProfileService(
             ?? (request.Basis is TaxBasis.Zero or TaxBasis.Exempt && request.RatePct != 0m
                 ? "Zero-rated and exempt tax codes must carry rate 0." : null);
         if (err is not null) return (null, "VALIDATION_ERROR", err);
-        if (taxCodes.Overlaps(anchor.Code, effectiveFrom, request.EffectiveTo))
+        if (OverlapsForPublication(anchor.Code, effectiveFrom, request.EffectiveTo))
             return (null, "TAX_CODE_OVERLAP",
                 $"Tax code {anchor.Code} already has an effective range overlapping {effectiveFrom:yyyy-MM-dd}..{request.EffectiveTo?.ToString("yyyy-MM-dd") ?? "open end"}.");
 
@@ -259,7 +259,7 @@ public sealed class TaxProfileService(
             return (null, "TAX_PUBLICATION_STATE_ERROR", $"Publication {publication.Id} is already {publication.Status}; terminal publications are immutable evidence.");
         if (publication.PreparedBy == user.Id)
             return (null, "TAX_PUBLICATION_APPROVAL_ERROR", "Maker-checker: the preparer cannot approve their own tax rule publication.");
-        if (taxCodes.Overlaps(publication.Code, publication.EffectiveFrom, publication.EffectiveTo))
+        if (OverlapsForPublication(publication.Code, publication.EffectiveFrom, publication.EffectiveTo))
             return (null, "TAX_CODE_OVERLAP",
                 $"Tax code {publication.Code} has an effective range overlapping {publication.EffectiveFrom:yyyy-MM-dd}..{publication.EffectiveTo?.ToString("yyyy-MM-dd") ?? "open end"}; the draft cannot publish.");
 
@@ -272,6 +272,14 @@ public sealed class TaxProfileService(
             publication.Code, anchor.Jurisdiction, publication.RatePct, publication.Basis,
             publication.Recoverable, publication.EffectiveFrom, publication.EffectiveTo, version, user.Id, DateTimeOffset.UtcNow);
         taxCodes.Add(revision);
+
+        // 042 supersede: the approved successor closes an open-ended predecessor at its own
+        // from-date (day precision — ranges stay disjoint) in the SAME SaveChanges; the ERP
+        // meaning of a revision, and the only way the seeded open-ended rules can ever change
+        foreach (var predecessor in taxCodes.ByCode(publication.Code)
+                     .Where(t => t.EffectiveTo == null && t.EffectiveFrom < publication.EffectiveFrom))
+            db.TaxCodes.Entry(predecessor).CurrentValues.SetValues(
+                predecessor with { EffectiveTo = publication.EffectiveFrom.AddDays(-1) });
 
         var preview = PreviewCore(publication.Code, publication.EffectiveFrom);
         var published = publication with
@@ -318,6 +326,15 @@ public sealed class TaxProfileService(
         return doc.RootElement.GetProperty("count").GetInt32();
     }
 
+    // 042 — the publication-path overlap guard with supersede semantics: an open-ended revision
+    // that starts BEFORE the candidate is the revision the candidate replaces (closed at
+    // approval), so it cannot block; a candidate starting at/before the open end still competes
+    // with it and is refused (032 AC1). Direct revision registration keeps the strict Overlaps.
+    private bool OverlapsForPublication(string code, DateOnly from, DateOnly? to) =>
+        taxCodes.ByCode(code).Any(t => !(t.EffectiveTo == null && t.EffectiveFrom < from)
+            && t.EffectiveFrom <= (to ?? DateOnly.MaxValue)
+            && (t.EffectiveTo == null || t.EffectiveTo >= from));
+
     private static object PublicationProjection(TaxRulePublication p, object? preview) => new
     {
         p.Id, p.Code, p.RatePct, basis = p.Basis.ToString(), p.Recoverable, p.EffectiveFrom, p.EffectiveTo,
@@ -328,11 +345,12 @@ public sealed class TaxProfileService(
     // ---------- 036/041: mappings, workpapers, reconciliation ----------
 
     public object ListMappings(string? jurisdictionCode) =>
-        string.IsNullOrWhiteSpace(jurisdictionCode)
+        (string.IsNullOrWhiteSpace(jurisdictionCode)
             ? Scoped<TaxReturnMapping>().OrderBy(m => m.JurisdictionCode).ThenBy(m => m.Version).ToList()
-            : Scoped<TaxReturnMapping>().Where(m => m.JurisdictionCode == jurisdictionCode).OrderBy(m => m.Version).ToList();
+            : Scoped<TaxReturnMapping>().Where(m => m.JurisdictionCode == jurisdictionCode).OrderBy(m => m.Version).ToList())
+        .Select(MappingProjection).ToList();
 
-    public (TaxReturnMapping?, string?, string?) CreateMapping(CurrentUser user, CreateTaxReturnMappingRequest request)
+    public (object?, string?, string?) CreateMapping(CurrentUser user, CreateTaxReturnMappingRequest request)
     {
         if (Scoped<TaxJurisdiction>().FirstOrDefault(j => j.Code == request.JurisdictionCode) is null)
             return (null, "TAX_JURISDICTION_NOT_FOUND", $"Tax jurisdiction {request.JurisdictionCode} does not exist.");
@@ -354,8 +372,16 @@ public sealed class TaxProfileService(
         audit.Log(user, "create", "tax_return_mapping", mapping.Id,
             $"Return mapping {mapping.Id} v{mapping.Version} created for {mapping.JurisdictionCode}: {request.Boxes.Count} box assignment(s). A changed mapping is a new version — existing snapshots are never altered.");
         db.SaveChanges();
-        return (mapping, null, null);
+        return (MappingProjection(mapping), null, null);
     }
+
+    // FINDING-1 contract: mappings expose the stored boxesJson as a `boxes` array — the shape the
+    // workpaper rows and the web client type already use; a raw JSON string crashes the UI
+    private object MappingProjection(TaxReturnMapping m) => new
+    {
+        m.Id, m.JurisdictionCode, m.Version,
+        boxes = JsonSerializer.Deserialize<List<MappingBoxShape>>(m.BoxesJson, JsonOpts) ?? [],
+    };
 
     public object ListWorkpapers(string periodId) =>
         Scoped<TaxWorkpaper>().Where(w => w.PeriodId == periodId).OrderBy(w => w.CreatedAt).ThenBy(w => w.Id).ToList()
