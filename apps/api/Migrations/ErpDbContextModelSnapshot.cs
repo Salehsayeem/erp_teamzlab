@@ -30,6 +30,9 @@ partial class ErpDbContextModelSnapshot : ModelSnapshot
         modelBuilder.HasSequence("doc_a")
             .StartsAt(2L);
 
+        modelBuilder.HasSequence("doc_abk")
+            .StartsAt(2L);
+
         modelBuilder.HasSequence("doc_adj");
 
         modelBuilder.HasSequence("doc_als");
@@ -39,6 +42,8 @@ partial class ErpDbContextModelSnapshot : ModelSnapshot
         modelBuilder.HasSequence("doc_apv");
 
         modelBuilder.HasSequence("doc_asn");
+
+        modelBuilder.HasSequence("doc_atp");
 
         modelBuilder.HasSequence("doc_atx");
 
@@ -97,6 +102,8 @@ partial class ErpDbContextModelSnapshot : ModelSnapshot
 
         modelBuilder.HasSequence("doc_dlv");
 
+        modelBuilder.HasSequence("doc_drs");
+
         modelBuilder.HasSequence("doc_dsp");
 
         modelBuilder.HasSequence("doc_dwn");
@@ -148,6 +155,8 @@ partial class ErpDbContextModelSnapshot : ModelSnapshot
         modelBuilder.HasSequence("doc_loc");
 
         modelBuilder.HasSequence("doc_lot");
+
+        modelBuilder.HasSequence("doc_lra");
 
         modelBuilder.HasSequence("doc_lrq");
 
@@ -863,6 +872,129 @@ partial class ErpDbContextModelSnapshot : ModelSnapshot
                 b.ToTable("approval_steps");
             });
 
+        modelBuilder.Entity("Erp.Api.AssetBook", b =>
+            {
+                b.Property<string>("Id")
+                    .HasColumnType("text")
+                    .HasColumnName("id");
+
+                b.Property<string>("Basis")
+                    .IsRequired()
+                    .HasColumnType("text")
+                    .HasColumnName("basis");
+
+                b.Property<string>("Code")
+                    .IsRequired()
+                    .HasColumnType("text")
+                    .HasColumnName("code");
+
+                b.Property<DateTimeOffset>("CreatedAt")
+                    .HasColumnType("timestamp with time zone")
+                    .HasColumnName("created_at");
+
+                b.Property<string>("CreatedBy")
+                    .IsRequired()
+                    .HasColumnType("text")
+                    .HasColumnName("created_by");
+
+                b.Property<string>("Currency")
+                    .IsRequired()
+                    .HasColumnType("text")
+                    .HasColumnName("currency");
+
+                b.Property<string>("LegalEntityId")
+                    .IsRequired()
+                    .HasColumnType("text")
+                    .HasColumnName("legal_entity_id");
+
+                b.Property<string>("Name")
+                    .IsRequired()
+                    .HasColumnType("text")
+                    .HasColumnName("name");
+
+                b.Property<string>("TenantId")
+                    .IsRequired()
+                    .HasColumnType("text")
+                    .HasColumnName("tenant_id");
+
+                b.HasKey("Id");
+
+                b.HasIndex("TenantId", "LegalEntityId");
+
+                b.HasIndex("TenantId", "LegalEntityId", "Code")
+                    .IsUnique();
+
+                b.ToTable("asset_books");
+
+                b.HasData(
+                    new
+                    {
+                        Id = "ABK-0001",
+                        Basis = "corporate",
+                        Code = "CORPORATE",
+                        CreatedAt = new DateTimeOffset(new DateTime(2026, 1, 1, 0, 0, 0, 0, DateTimeKind.Unspecified), new TimeSpan(0, 0, 0, 0, 0)),
+                        CreatedBy = "system",
+                        Currency = "BDT",
+                        LegalEntityId = "LE-001",
+                        Name = "Corporate Book",
+                        TenantId = "T-001"
+                    });
+            });
+
+        modelBuilder.Entity("Erp.Api.AssetBookPolicy", b =>
+            {
+                b.Property<string>("TenantId")
+                    .HasColumnType("text")
+                    .HasColumnName("tenant_id");
+
+                b.Property<string>("LegalEntityId")
+                    .HasColumnType("text")
+                    .HasColumnName("legal_entity_id");
+
+                b.Property<string>("BookId")
+                    .HasColumnType("text")
+                    .HasColumnName("book_id");
+
+                b.Property<DateOnly>("EffectiveFrom")
+                    .HasColumnType("date")
+                    .HasColumnName("effective_from");
+
+                b.Property<int>("Method")
+                    .HasColumnType("integer")
+                    .HasColumnName("method");
+
+                b.Property<decimal>("Rate")
+                    .HasColumnType("numeric")
+                    .HasColumnName("rate");
+
+                b.Property<decimal>("ResidualRate")
+                    .HasColumnType("numeric")
+                    .HasColumnName("residual_rate");
+
+                b.Property<int>("UsefulLifeMonths")
+                    .HasColumnType("integer")
+                    .HasColumnName("useful_life_months");
+
+                b.HasKey("TenantId", "LegalEntityId", "BookId", "EffectiveFrom");
+
+                b.HasIndex("BookId");
+
+                b.ToTable("asset_book_policies");
+
+                b.HasData(
+                    new
+                    {
+                        TenantId = "T-001",
+                        LegalEntityId = "LE-001",
+                        BookId = "ABK-0001",
+                        EffectiveFrom = new DateOnly(2026, 1, 1),
+                        Method = 0,
+                        Rate = 0m,
+                        ResidualRate = 0m,
+                        UsefulLifeMonths = 60
+                    });
+            });
+
         modelBuilder.Entity("Erp.Api.AssetEvent", b =>
             {
                 b.Property<string>("Id")
@@ -925,6 +1057,159 @@ partial class ErpDbContextModelSnapshot : ModelSnapshot
                 b.HasIndex("TenantId", "LegalEntityId");
 
                 b.ToTable("asset_events");
+            });
+
+        modelBuilder.Entity("Erp.Api.AssetLifeReassessment", b =>
+            {
+                b.Property<string>("Id")
+                    .HasColumnType("text")
+                    .HasColumnName("id");
+
+                b.Property<DateTimeOffset?>("ApprovedAt")
+                    .HasColumnType("timestamp with time zone")
+                    .HasColumnName("approved_at");
+
+                b.Property<string>("ApprovedBy")
+                    .HasColumnType("text")
+                    .HasColumnName("approved_by");
+
+                b.Property<string>("AssetId")
+                    .IsRequired()
+                    .HasColumnType("text")
+                    .HasColumnName("asset_id");
+
+                b.Property<string>("BookId")
+                    .IsRequired()
+                    .HasColumnType("text")
+                    .HasColumnName("book_id");
+
+                b.Property<DateOnly>("EffectiveFrom")
+                    .HasColumnType("date")
+                    .HasColumnName("effective_from");
+
+                b.Property<string>("LegalEntityId")
+                    .IsRequired()
+                    .HasColumnType("text")
+                    .HasColumnName("legal_entity_id");
+
+                b.Property<decimal>("NewResidualRate")
+                    .HasColumnType("numeric")
+                    .HasColumnName("new_residual_rate");
+
+                b.Property<int>("NewUsefulLifeMonths")
+                    .HasColumnType("integer")
+                    .HasColumnName("new_useful_life_months");
+
+                b.Property<decimal>("PriorResidualRate")
+                    .HasColumnType("numeric")
+                    .HasColumnName("prior_residual_rate");
+
+                b.Property<int>("PriorUsefulLifeMonths")
+                    .HasColumnType("integer")
+                    .HasColumnName("prior_useful_life_months");
+
+                b.Property<DateTimeOffset>("ProposedAt")
+                    .HasColumnType("timestamp with time zone")
+                    .HasColumnName("proposed_at");
+
+                b.Property<string>("ProposedBy")
+                    .IsRequired()
+                    .HasColumnType("text")
+                    .HasColumnName("proposed_by");
+
+                b.Property<string>("Reason")
+                    .IsRequired()
+                    .HasColumnType("text")
+                    .HasColumnName("reason");
+
+                b.Property<int>("Status")
+                    .IsConcurrencyToken()
+                    .HasColumnType("integer")
+                    .HasColumnName("status");
+
+                b.Property<string>("TenantId")
+                    .IsRequired()
+                    .HasColumnType("text")
+                    .HasColumnName("tenant_id");
+
+                b.HasKey("Id");
+
+                b.HasIndex("AssetId");
+
+                b.HasIndex("BookId");
+
+                b.HasIndex("TenantId", "LegalEntityId");
+
+                b.ToTable("asset_life_reassessments");
+            });
+
+        modelBuilder.Entity("Erp.Api.AssetTaxProfile", b =>
+            {
+                b.Property<string>("Id")
+                    .HasColumnType("text")
+                    .HasColumnName("id");
+
+                b.Property<string>("AssetId")
+                    .IsRequired()
+                    .HasColumnType("text")
+                    .HasColumnName("asset_id");
+
+                b.Property<string>("BookId")
+                    .IsRequired()
+                    .HasColumnType("text")
+                    .HasColumnName("book_id");
+
+                b.Property<string>("Convention")
+                    .IsRequired()
+                    .HasColumnType("text")
+                    .HasColumnName("convention");
+
+                b.Property<DateTimeOffset>("CreatedAt")
+                    .HasColumnType("timestamp with time zone")
+                    .HasColumnName("created_at");
+
+                b.Property<string>("CreatedBy")
+                    .IsRequired()
+                    .HasColumnType("text")
+                    .HasColumnName("created_by");
+
+                b.Property<DateOnly>("EffectiveFrom")
+                    .HasColumnType("date")
+                    .HasColumnName("effective_from");
+
+                b.Property<DateOnly?>("EffectiveTo")
+                    .HasColumnType("date")
+                    .HasColumnName("effective_to");
+
+                b.Property<string>("Jurisdiction")
+                    .IsRequired()
+                    .HasColumnType("text")
+                    .HasColumnName("jurisdiction");
+
+                b.Property<string>("LegalEntityId")
+                    .IsRequired()
+                    .HasColumnType("text")
+                    .HasColumnName("legal_entity_id");
+
+                b.Property<string>("ProfileVersion")
+                    .IsRequired()
+                    .HasColumnType("text")
+                    .HasColumnName("profile_version");
+
+                b.Property<string>("TenantId")
+                    .IsRequired()
+                    .HasColumnType("text")
+                    .HasColumnName("tenant_id");
+
+                b.HasKey("Id");
+
+                b.HasIndex("AssetId");
+
+                b.HasIndex("BookId");
+
+                b.HasIndex("TenantId", "LegalEntityId");
+
+                b.ToTable("asset_tax_profiles");
             });
 
         modelBuilder.Entity("Erp.Api.AttendanceException", b =>
@@ -3378,6 +3663,13 @@ partial class ErpDbContextModelSnapshot : ModelSnapshot
                     .HasColumnType("text")
                     .HasColumnName("legal_entity_id");
 
+                b.Property<string>("BookId")
+                    .IsRequired()
+                    .ValueGeneratedOnAdd()
+                    .HasColumnType("text")
+                    .HasDefaultValue("ABK-0001")
+                    .HasColumnName("book_id");
+
                 b.Property<DateTimeOffset>("CreatedAt")
                     .HasColumnType("timestamp with time zone")
                     .HasColumnName("created_at");
@@ -3407,10 +3699,80 @@ partial class ErpDbContextModelSnapshot : ModelSnapshot
 
                 b.HasIndex("TenantId", "LegalEntityId");
 
-                b.HasIndex("TenantId", "LegalEntityId", "PeriodId")
+                b.HasIndex("TenantId", "LegalEntityId", "BookId", "PeriodId")
                     .IsUnique();
 
                 b.ToTable("depreciation_runs");
+            });
+
+        modelBuilder.Entity("Erp.Api.DepreciationSchedule", b =>
+            {
+                b.Property<string>("Id")
+                    .HasColumnType("text")
+                    .HasColumnName("id");
+
+                b.Property<decimal>("Amount")
+                    .HasColumnType("numeric")
+                    .HasColumnName("amount");
+
+                b.Property<string>("AssetId")
+                    .IsRequired()
+                    .HasColumnType("text")
+                    .HasColumnName("asset_id");
+
+                b.Property<decimal>("Basis")
+                    .HasColumnType("numeric")
+                    .HasColumnName("basis");
+
+                b.Property<string>("BookId")
+                    .IsRequired()
+                    .HasColumnType("text")
+                    .HasColumnName("book_id");
+
+                b.Property<DateTimeOffset>("CreatedAt")
+                    .HasColumnType("timestamp with time zone")
+                    .HasColumnName("created_at");
+
+                b.Property<string>("JournalId")
+                    .HasColumnType("text")
+                    .HasColumnName("journal_id");
+
+                b.Property<string>("LegalEntityId")
+                    .IsRequired()
+                    .HasColumnType("text")
+                    .HasColumnName("legal_entity_id");
+
+                b.Property<string>("MethodVersion")
+                    .IsRequired()
+                    .HasColumnType("text")
+                    .HasColumnName("method_version");
+
+                b.Property<string>("PeriodId")
+                    .IsRequired()
+                    .HasColumnType("text")
+                    .HasColumnName("period_id");
+
+                b.Property<DateOnly>("PeriodStart")
+                    .HasColumnType("date")
+                    .HasColumnName("period_start");
+
+                b.Property<string>("TenantId")
+                    .IsRequired()
+                    .HasColumnType("text")
+                    .HasColumnName("tenant_id");
+
+                b.HasKey("Id");
+
+                b.HasIndex("AssetId");
+
+                b.HasIndex("BookId");
+
+                b.HasIndex("TenantId", "LegalEntityId");
+
+                b.HasIndex("TenantId", "LegalEntityId", "AssetId", "BookId", "PeriodId")
+                    .IsUnique();
+
+                b.ToTable("depreciation_schedules");
             });
 
         modelBuilder.Entity("Erp.Api.DimensionSet", b =>
@@ -6676,6 +7038,13 @@ partial class ErpDbContextModelSnapshot : ModelSnapshot
                         TenantId = "T-001",
                         LegalEntityId = "LE-001",
                         RoleId = "R-FIN2"
+                    },
+                    new
+                    {
+                        UserId = "U-016",
+                        TenantId = "T-001",
+                        LegalEntityId = "LE-001",
+                        RoleId = "R-ASSETS2"
                     });
             });
 
@@ -10862,7 +11231,15 @@ partial class ErpDbContextModelSnapshot : ModelSnapshot
                         Id = "R-ASSETS",
                         LegalEntityId = "LE-001",
                         Name = "assets_officer",
-                        Permissions = new[] { "assets:read", "assets:write", "assets:approve", "projects:write", "projects:approve", "cases:write", "cases:read" },
+                        Permissions = new[] { "assets:read", "assets:write", "assets:approve", "projects:write", "projects:approve", "cases:write", "cases:read", "projects:read", "cases:approve", "swo:write", "swo:approve", "pmb:write" },
+                        TenantId = "T-001"
+                    },
+                    new
+                    {
+                        Id = "R-ASSETS2",
+                        LegalEntityId = "LE-001",
+                        Name = "assets_maker",
+                        Permissions = new[] { "assets:read", "assets:write", "projects:read", "projects:write", "cases:read", "cases:write", "swo:write" },
                         TenantId = "T-001"
                     },
                     new
@@ -14348,6 +14725,15 @@ partial class ErpDbContextModelSnapshot : ModelSnapshot
                         Email = "fin-checker@teamzlab.dev",
                         LegalEntityId = "LE-001",
                         TenantId = "T-001"
+                    },
+                    new
+                    {
+                        Id = "U-016",
+                        Active = true,
+                        DisplayName = "Assets Checker",
+                        Email = "assets-checker@teamzlab.dev",
+                        LegalEntityId = "LE-001",
+                        TenantId = "T-001"
                     });
             });
 
@@ -15073,11 +15459,50 @@ partial class ErpDbContextModelSnapshot : ModelSnapshot
                 b.Navigation("Lines");
             });
 
+        modelBuilder.Entity("Erp.Api.AssetBookPolicy", b =>
+            {
+                b.HasOne("Erp.Api.AssetBook", null)
+                    .WithMany()
+                    .HasForeignKey("BookId")
+                    .OnDelete(DeleteBehavior.Restrict)
+                    .IsRequired();
+            });
+
         modelBuilder.Entity("Erp.Api.AssetEvent", b =>
             {
                 b.HasOne("Erp.Api.FixedAsset", null)
                     .WithMany()
                     .HasForeignKey("AssetId")
+                    .OnDelete(DeleteBehavior.Restrict)
+                    .IsRequired();
+            });
+
+        modelBuilder.Entity("Erp.Api.AssetLifeReassessment", b =>
+            {
+                b.HasOne("Erp.Api.FixedAsset", null)
+                    .WithMany()
+                    .HasForeignKey("AssetId")
+                    .OnDelete(DeleteBehavior.Restrict)
+                    .IsRequired();
+
+                b.HasOne("Erp.Api.AssetBook", null)
+                    .WithMany()
+                    .HasForeignKey("BookId")
+                    .OnDelete(DeleteBehavior.Restrict)
+                    .IsRequired();
+            });
+
+        modelBuilder.Entity("Erp.Api.AssetTaxProfile", b =>
+            {
+                b.HasOne("Erp.Api.FixedAsset", null)
+                    .WithMany()
+                    .HasForeignKey("AssetId")
+                    .OnDelete(DeleteBehavior.Restrict)
+                    .IsRequired();
+
+                b.HasOne("Erp.Api.AssetBook", null)
+                    .WithMany()
+                    .HasForeignKey("BookId")
                     .OnDelete(DeleteBehavior.Restrict)
                     .IsRequired();
             });
@@ -15347,6 +15772,21 @@ partial class ErpDbContextModelSnapshot : ModelSnapshot
                 b.HasOne("Erp.Api.Journal", null)
                     .WithMany()
                     .HasForeignKey("JournalId")
+                    .OnDelete(DeleteBehavior.Restrict)
+                    .IsRequired();
+            });
+
+        modelBuilder.Entity("Erp.Api.DepreciationSchedule", b =>
+            {
+                b.HasOne("Erp.Api.FixedAsset", null)
+                    .WithMany()
+                    .HasForeignKey("AssetId")
+                    .OnDelete(DeleteBehavior.Restrict)
+                    .IsRequired();
+
+                b.HasOne("Erp.Api.AssetBook", null)
+                    .WithMany()
+                    .HasForeignKey("BookId")
                     .OnDelete(DeleteBehavior.Restrict)
                     .IsRequired();
             });

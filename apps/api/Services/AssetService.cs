@@ -14,11 +14,19 @@ namespace Erp.Api.Services;
 // history, impairment (Dr 6600 / Cr 1500 per R-T4k) and disposal with gain/loss handoff (055/056).
 public sealed class AssetService(
     IAssetsRepository assets, IJournalRepository journals, INumberSeries numbers,
-    IAuditRepository audit, EntityContext ec, ErpDbContext db) : IAssetService
+    IAuditRepository audit, EntityContext ec, ErpDbContext db, IAssetBooksService books) : IAssetService
 {
-    public const int DepreciationMonths = 60; // R8e: 5-year straight line, zero residual — pilot policy
 
     public object List(AssetStatus? status) => assets.AllAssets(status).Select(Proj).ToList();
+
+    // P1 register detail: the landed projection plus the event timeline (051 AC1 history)
+    public (object? data, string? code, string? message) Detail(string assetId)
+    {
+        var asset = assets.FindAsset(assetId);
+        return asset is null
+            ? (null, "ASSET_NOT_FOUND", "Fixed asset not found.")
+            : (new { asset = Proj(asset), events = assets.EventsFor(assetId).Select(ProjEvent).ToList() }, null, null);
+    }
 
     public (object? data, string? code, string? message) Create(CurrentUser user, CreateAssetRequest request)
     {
@@ -78,8 +86,11 @@ public sealed class AssetService(
         return SaveApproval(assetId, eventId);
     }
 
-    // one balanced journal per run; the Idempotency-Key IS the run id (048 AC1)
-    public (object? data, string? code, string? message) RunDepreciation(CurrentUser user, string? idempotencyKey, string periodId)
+    // one balanced journal per run per book; the Idempotency-Key IS the run id (048 AC1).
+    // P1 (042/048 ext): the run posts ONE book — bookCode null keeps the landed corporate
+    // default so the landed call sites and smoke keep working. Amounts come from the persisted
+    // schedules (047), computed per the book's effective method versions.
+    public (object? data, string? code, string? message) RunDepreciation(CurrentUser user, string? idempotencyKey, string periodId, string? bookCode)
     {
         // 048 AC2 on the real periods table (T5): the run posts into today's books — they must be
         // Open (fail-closed when unbooked) — and a target label naming a real fiscal period must
@@ -89,36 +100,41 @@ public sealed class AssetService(
         var target = db.FiscalPeriods.FirstOrDefault(p => p.TenantId == ec.TenantId && p.LegalEntityId == ec.EntityId && p.Name == periodId);
         if (target is { Status: PeriodStatus.SoftClosed or PeriodStatus.Closed })
             return (null, "PERIOD_LOCKED", $"Period {periodId} is {target.Status} for depreciation posting (048 AC2).");
-        if (assets.DepreciationPeriodAlreadyPosted(periodId))
-            return (null, "DEPRECIATION_PERIOD_ALREADY_POSTED", $"Period {periodId} already has a posted depreciation run.");
-        var eligible = assets.DepreciableAssets();
-        if (eligible.Count == 0)
-            return (null, "DEPRECIATION_NOTHING_TO_POST", "No active assets have depreciable basis remaining.");
+        var (book, bookErr, bookMsg) = books.ResolveBook(bookCode);
+        if (book is null) return (null, bookErr, bookMsg);
+        if (assets.DepreciationPeriodAlreadyPosted(book.Id, periodId))
+            return (null, "DEPRECIATION_PERIOD_ALREADY_POSTED", $"Period {periodId} already has a posted depreciation run for book '{book.Code}'.");
+
+        // corporate: the landed eligible set (register basis remaining); tax: active assets,
+        // each gated on a covering tax profile by PrepareRunLines (050 AC2)
+        var eligible = book.Basis == "tax"
+            ? assets.AllAssets(AssetStatus.Active)
+            : assets.DepreciableAssets();
+        var (prepared, prepCode, prepMessage) = books.PrepareRunLines(eligible, book, periodId, target, DateTimeOffset.UtcNow);
+        if (prepCode is not null) return (null, prepCode, prepMessage);
 
         var runId = string.IsNullOrWhiteSpace(idempotencyKey) ? numbers.Next("DEP") : idempotencyKey;
         var lines = new List<JournalLine>();
-        var posted = new List<(FixedAsset Asset, decimal Amount)>();
-        foreach (var asset in eligible)
+        foreach (var (_, line) in prepared)
         {
-            var monthly = decimal.Round(asset.Cost / DepreciationMonths, 2, MidpointRounding.AwayFromZero);
-            var amount = Math.Min(monthly, asset.Cost - asset.AccumulatedDepreciation); // last period lands on cost
-            lines.Add(new JournalLine("6400", "Depreciation Expense", amount, 0));
-            lines.Add(new JournalLine("1500", "Accumulated Depreciation", 0, amount));
-            posted.Add((asset, amount));
+            lines.Add(new JournalLine("6400", "Depreciation Expense", line.Amount, 0));
+            lines.Add(new JournalLine("1500", "Accumulated Depreciation", 0, line.Amount));
         }
-        var journal = PostJournal(user, $"Depreciation run {runId} period {periodId}", [.. lines]);
+        var journal = PostJournal(user, $"Depreciation run {runId} period {periodId} book {book.Code}", [.. lines]);
 
-        foreach (var (asset, amount) in posted)
+        foreach (var (asset, line) in prepared)
         {
-            assets.SetAssetAccumulated(asset, asset.AccumulatedDepreciation + amount);
+            books.SetSchedulePosted(line, journal.Id); // freezes the schedule line (047 AC2)
+            if (book.Basis != "tax") // 042 AC2 book isolation: tax runs never touch corporate values
+                assets.SetAssetAccumulated(asset, asset.AccumulatedDepreciation + line.Amount);
             assets.AddEvent(new AssetEvent(numbers.Next("FAE"), ec.TenantId, ec.EntityId, asset.Id, "depreciate",
-                amount, journal.Id, user.Id, DateTimeOffset.UtcNow));
+                line.Amount, journal.Id, user.Id, DateTimeOffset.UtcNow));
         }
-        var total = posted.Sum(p => p.Amount);
-        assets.AddRun(new DepreciationRun(runId, ec.TenantId, ec.EntityId, periodId, total, journal.Id, user.Id, DateTimeOffset.UtcNow));
+        var total = prepared.Sum(p => p.Line.Amount);
+        assets.AddRun(new DepreciationRun(runId, ec.TenantId, ec.EntityId, periodId, total, journal.Id, user.Id, DateTimeOffset.UtcNow, book.Id));
         audit.Log(user, "post", "depreciation", journal.Id,
-            $"Depreciation run {runId} for period {periodId}: {total:0.00} across {posted.Count} asset(s); journal {journal.Id}");
-        audit.Emit(user, "assets.depreciation.posted", new { runId, periodId, totalAmount = total, journalId = journal.Id, assetCount = posted.Count });
+            $"Depreciation run {runId} for period {periodId} on book '{book.Code}': {total:0.00} across {prepared.Count} asset(s); journal {journal.Id}");
+        audit.Emit(user, "assets.depreciation.posted", new { runId, periodId, bookId = book.Id, totalAmount = total, journalId = journal.Id, assetCount = prepared.Count });
         try
         {
             assets.Save();
@@ -126,20 +142,22 @@ public sealed class AssetService(
         catch (DbUpdateException ex) when (UniqueViolation(ex))
         {
             // journal-race hardening: the app-level already-posted check is read-then-write —
-            // the UNIQUE (tenant, entity, period) index on depreciation_runs is the real guard.
-            // The losing run's Save fails 23505 and its whole transaction (journal + accumulated
-            // increments + run row) rolls back with it.
+            // the UNIQUE (tenant, entity, book, period) index on depreciation_runs is the real
+            // guard. The losing run's Save fails 23505 and its whole transaction (journal +
+            // schedule stamps + accumulated increments + run row) rolls back with it.
             return (null, "DEPRECIATION_PERIOD_ALREADY_POSTED",
-                $"Period {periodId} already has a posted depreciation run; a concurrent run committed first and this retry wrote nothing.");
+                $"Period {periodId} already has a posted depreciation run for book '{book.Code}'; a concurrent run committed first and this retry wrote nothing.");
         }
         return (new
         {
             id = runId,
             periodId,
+            bookId = book.Id,
+            bookCode = book.Code,
             periodState = target?.Status.ToString() ?? "Open", // only Open-labeled runs reach here
             totalAmount = total,
             journalId = journal.Id,
-            lines = posted.Select(p => new { assetId = p.Asset.Id, amount = p.Amount }).ToList(),
+            lines = prepared.Select(p => new { assetId = p.Asset.Id, amount = p.Line.Amount }).ToList(),
         }, null, null);
     }
 
@@ -261,6 +279,7 @@ public sealed class AssetService(
 
         var journal = PostJournal(approver, $"Disposal {assetId} ({eventId})", [.. lines]);
         assets.SetAssetStatus(asset, AssetStatus.Disposed); // terminal — depreciation stops (Disposed never re-enters DepreciableAssets)
+        books.DropFutureSchedules(assetId); // 047 AC3: no schedule line after the disposal cutoff
         assets.SetEventJournal(evt, journal.Id);
         audit.Log(approver, "approve", "asset_disposal", eventId,
             $"Disposal approved by {approver.Email}; carrying {carrying:0.00}, proceeds {proceeds:0.00}, {(loss > 0 ? $"loss {loss:0.00}" : gain > 0 ? $"gain {gain:0.00}" : "break-even")}; journal {journal.Id}");

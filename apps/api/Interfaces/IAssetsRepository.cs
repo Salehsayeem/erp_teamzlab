@@ -20,11 +20,12 @@ public interface IAssetsRepository
     void AddEvent(AssetEvent assetEvent);
     AssetEvent? FindEvent(string eventId);
     AssetEvent? FindPendingEvent(string assetId, string eventType);
+    List<AssetEvent> EventsFor(string assetId); // P1 register detail timeline
     void SetEventJournal(object assetEvent, string journalId);
 
     // depreciation runs
     void AddRun(DepreciationRun run);
-    bool DepreciationPeriodAlreadyPosted(string periodId); // finding 4: one run per period
+    bool DepreciationPeriodAlreadyPosted(string bookId, string periodId); // finding 4, per book (P1)
 
     // locations (shared inventory table) — entity-scoped plus tenant-wide for the cross-entity ruling
     StockLocation? FindLocationInEntity(string locationId);

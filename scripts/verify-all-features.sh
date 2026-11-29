@@ -333,3 +333,53 @@ expect_json 'j.data.instructions[0].externalRef' "$PAYREF" "replay returns the S
 req GET /api/v1/payment-instructions "$FIN"
 expect_status 200 "GET /payment-instructions (execution status board)"
 expect_json "(j.data.some(i=>i.proposalId==='$PPP'&&i.externalRef==='$PAYREF')||false)" "true" "instruction on the board carries the idempotent reference"
+
+say "ASSETS-deep: books, schedules, depreciation run, disposal (P1)"
+# maker-checker pairing mirrors the tests: U-005 (R-ASSETS) proposes and runs, U-001 (admin)
+# approves; U-016 (R-ASSETS2, maker-only) reads but is 403 on approve/run/config gates.
+ASSETS=U-005; ACHECK=U-001; AMAKER=U-016
+req GET /api/v1/projects "$ASSETS"
+expect_status 200 "seed fix: GET /projects as assets officer (projects:read was in no role)"
+req GET /api/v1/projects "$AMAKER"
+expect_status 200 "seed fix: GET /projects as assets maker (R-ASSETS2)"
+req GET /api/v1/asset-books "$AMAKER"
+expect_status 200 "GET /asset-books (corporate book seeded, assets:read)"
+expect_json "(j.data.some(b=>b.code==='CORPORATE')||false)" "true" "seeded CORPORATE book listed"
+req POST /api/v1/asset-books "$AMAKER" "{\"code\":\"SMOKE-ABK-$RUN\",\"name\":\"Smoke Tax Book\",\"currency\":\"BDT\",\"basis\":\"tax\"}"
+expect_status 403 "maker-only role cannot create books (assets:approve gate)"
+req POST /api/v1/asset-books "$ACHECK" "{\"code\":\"SMOKE-ABK-$RUN\",\"name\":\"Smoke Tax Book\",\"currency\":\"BDT\",\"basis\":\"tax\"}"
+expect_status 201 "POST /asset-books (tax book, assets:approve)"
+TBOOK=$(printf '%s' "$BODY" | jget 'j.data.id')
+req POST "/api/v1/asset-books/$TBOOK/policies" "$ACHECK" '{"method":"StraightLine","usefulLifeMonths":60,"rate":null,"residualRate":0,"effectiveFrom":"2026-01-01"}'
+expect_status 201 "POST /asset-books/{id}/policies (effective-dated method version)"
+req POST /api/v1/assets "$ASSETS" "{\"tag\":\"SMOKE-FA-$RUN\",\"serial\":\"SMOKE-SN-$RUN\",\"name\":\"Smoke Asset\",\"category\":\"Equipment\",\"cost\":600,\"locationId\":\"LOC-A1\"}"
+expect_status 201 "POST /assets (draft)"
+FA=$(printf '%s' "$BODY" | jget 'j.data.id')
+req POST "/api/v1/assets/$FA/capitalizations" "$ASSETS" "{\"sourceProjectId\":null,\"amount\":600}" "Idempotency-Key: $RUN-cap"
+expect_status 201 "POST capitalizations (CIP proposal)"
+CAPEVT=$(printf '%s' "$BODY" | jget 'j.data.event.id')
+req POST "/api/v1/assets/$FA/capitalizations/$CAPEVT/approvals" "$ACHECK" '{}'
+expect_status 200 "checker approves capitalization (Dr 1600 / Cr 1610, in service)"
+req GET "/api/v1/assets/$FA/schedules" "$ASSETS"
+expect_status 200 "GET /assets/{id}/schedules (corporate book default)"
+expect_json "(j.data.lines.length>0&&j.data.lines[0].amount===10)&&j.data.bookCode==='CORPORATE'" "true" "corporate schedule: 60 months at 10.00 (047 golden)"
+req POST "/api/v1/assets/$FA/tax-profiles" "$ASSETS" "{\"bookCode\":\"SMOKE-ABK-$RUN\",\"jurisdiction\":\"BD\",\"profileVersion\":\"SMOKE-TP-$RUN\",\"effectiveFrom\":\"2026-01-01\"}"
+expect_status 201 "POST /assets/{id}/tax-profiles (enrolls the asset on the tax book)"
+req POST /api/v1/assets/depreciation-runs "$ASSETS" "{\"periodId\":\"SMOKE-C-$RUN\",\"book\":\"CORPORATE\"}" "Idempotency-Key: $RUN-dep-c"
+expect_status 200 "POST depreciation-runs (corporate book)"
+req POST /api/v1/assets/depreciation-runs "$ASSETS" "{\"periodId\":\"SMOKE-C-$RUN\",\"book\":\"CORPORATE\"}" "Idempotency-Key: $RUN-dep-c"
+expect_status 200 "replay the SAME run key -> 200 replayed (048 AC1)"
+req POST /api/v1/assets/depreciation-runs "$ASSETS" "{\"periodId\":\"SMOKE-C-$RUN\",\"book\":\"CORPORATE\"}" "Idempotency-Key: $RUN-dep-c2"
+expect_status 409 "same period, different key -> 409 (per-book period invariant)"
+req POST /api/v1/assets/depreciation-runs "$ASSETS" "{\"periodId\":\"SMOKE-T-$RUN\",\"book\":\"SMOKE-ABK-$RUN\"}" "Idempotency-Key: $RUN-dep-t"
+expect_status 200 "POST depreciation-runs (tax book, same period ok — 042 AC2 isolation)"
+req POST /api/v1/assets/depreciation-runs "$AMAKER" "{\"periodId\":\"SMOKE-D-$RUN\",\"book\":\"CORPORATE\"}"
+expect_status 403 "maker-only role cannot post runs (assets:approve gate)"
+req POST "/api/v1/assets/$FA/disposals" "$ASSETS" "{\"proceeds\":590,\"reason\":\"Smoke scrappage\"}" "Idempotency-Key: $RUN-dis"
+expect_status 201 "POST disposals (gain/loss preview)"
+DISEVT=$(printf '%s' "$BODY" | jget 'j.data.event.id')
+req POST "/api/v1/assets/$FA/disposals/$DISEVT/approvals" "$ACHECK" '{}'
+expect_status 200 "checker approves disposal (terminal, schedules stop)"
+req GET "/api/v1/assets/$FA/schedules?book=CORPORATE" "$ASSETS"
+expect_status 200 "GET schedules after disposal"
+expect_json "(j.data.lines.every(l=>l.posted)||false)" "true" "only posted lines survive the disposal cutoff (047 AC3)"
