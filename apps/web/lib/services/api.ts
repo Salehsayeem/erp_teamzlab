@@ -2,7 +2,13 @@
 
 import { getDictionary, type Locale } from "@/lib/i18n";
 
-export type ApiResult<T> = { ok: true; data: T } | { ok: false; code: string; message: string };
+export type ApiResult<T> = { ok: true; data: T }
+  | {
+      ok: false; code: string; message: string;
+      // extra envelope fields some errors carry (e.g. duplicate capture surfaces the
+      // created invoice + the prior one it repeats — 022)
+      priorInvoiceId?: string; createdId?: string;
+    };
 
 type ApiOptions = { method?: string; body?: unknown; token?: string | null; headers?: Record<string, string> };
 
@@ -40,8 +46,21 @@ function parseEnvelope<T>(json: unknown, fallbackCode: string): ApiResult<T> {
   const err = isRecord(json.error) ? json.error : {};
   const code = asString(err.code, "ERROR");
   const apiMessage = asString(err.message, localizedError(code) ?? generic);
-  return { ok: false, code, message: localizedError(code) ?? apiMessage };
+  // click-through F3: the VALIDATION_ERROR dict line is generic guidance ("correct the
+  // highlighted fields"), not a translation — the API's specific message must win when it
+  // carries one. Intentionally translated codes keep dict routing.
+  const dictText = localizedError(code);
+  const message = GENERIC_DICT_CODES.has(code)
+    ? (typeof err.message === "string" && err.message.length > 0 ? err.message : dictText ?? generic)
+    : dictText ?? apiMessage;
+  const priorInvoiceId = typeof err.priorInvoiceId === "string" ? err.priorInvoiceId : undefined;
+  const createdId = isRecord(err.invoice) && typeof err.invoice.id === "string" ? err.invoice.id : undefined;
+  return { ok: false, code, message, priorInvoiceId, createdId };
 }
+
+// dict entries that describe a generic recovery, never a specific explanation — the API
+// message is more useful than these whenever the body carries one
+const GENERIC_DICT_CODES = new Set(["VALIDATION_ERROR"]);
 
 export async function apiFetch<T>(path: string, opts: ApiOptions = {}): Promise<ApiResult<T>> {
   try {

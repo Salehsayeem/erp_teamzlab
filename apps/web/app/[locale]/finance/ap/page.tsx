@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useState, type ReactNode } from "react";
 import Link from "next/link";
 import { useParams } from "next/navigation";
 import { getDictionary, isLocale, type Locale } from "@/lib/i18n";
@@ -21,7 +21,7 @@ export default function ApInvoicesPage() {
   const { token, ready } = useAuth(locale);
   const [invoices, setInvoices] = useState<SupplierInvoiceRow[] | null>(null);
   const [phase, setPhase] = useState<Phase>("loading");
-  const [banner, setBanner] = useState<string | null>(null);
+  const [banner, setBanner] = useState<ReactNode | null>(null);
   const [saving, setSaving] = useState(false);
   const [form, setForm] = useState({
     supplierId: "",
@@ -78,7 +78,27 @@ export default function ApInvoicesPage() {
       lines: cleanLines,
     });
     setSaving(false);
-    if (!res.ok) { setBanner(res.code === "NETWORK" ? t.common.networkError : `${f.actionFailed}: ${res.message}`); return; }
+    if (!res.ok) {
+      // 022 design: a duplicate-key capture DOES persist the invoice (Captured + flagged,
+      // approval blocked until the duplicate is resolved). Surface the real state — refresh
+      // the list so the warned invoice appears, and link both documents instead of "not saved".
+      if (res.code === "DUPLICATE_SUPPLIER_INVOICE") {
+        await load();
+        setBanner(
+          <>
+            {f.duplicateSaved}{" "}
+            {res.createdId ? <Link href={`/finance/ap/${res.createdId}`}>{res.createdId}</Link> : null}
+            {res.createdId && res.priorInvoiceId ? " · " : null}
+            {res.priorInvoiceId
+              ? <>{f.duplicateOf} <Link href={`/finance/ap/${res.priorInvoiceId}`}>{res.priorInvoiceId}</Link></>
+              : null}
+          </>,
+        );
+        return;
+      }
+      setBanner(res.code === "NETWORK" ? t.common.networkError : `${f.actionFailed}: ${res.message}`);
+      return;
+    }
     setLines([{ itemSku: "", description: "", qty: "1", unitPrice: "", accountCode: "5100" }]);
     await load();
   }

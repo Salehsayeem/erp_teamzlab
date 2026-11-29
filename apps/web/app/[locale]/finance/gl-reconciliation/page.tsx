@@ -33,7 +33,7 @@ export default function GlReconciliationPage() {
   const [detail, setDetail] = useState<GlReconDetail | null>(null);
   const [phase, setPhase] = useState<Phase>("loading");
   const [banner, setBanner] = useState<string | null>(null);
-  const [form, setForm] = useState({ account: "1200", periodId: "" });
+  const [form, setForm] = useState({ subledger: "AR", account: "1200", periodId: "" });
   const [formError, setFormError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [confirm, setConfirm] = useState<GlReconBatch | null>(null);
@@ -73,7 +73,7 @@ export default function GlReconciliationPage() {
     if (!form.account.trim() || !form.periodId) { setFormError(f.invalidInput); return; }
     setBusy(true);
     const res = await createGlReconciliation(token, {
-      subledger: "AR",
+      subledger: form.subledger,
       controlAccount: form.account.trim(),
       periodId: form.periodId,
     });
@@ -114,8 +114,9 @@ export default function GlReconciliationPage() {
         <div className="form">
           <label className="field" htmlFor="recon-subledger">
             {f.subledgerLabel}
-            <select id="recon-subledger" value="AR" disabled aria-readonly="true">
-              <option value="AR">AR</option>
+            <select id="recon-subledger" value={form.subledger} onChange={(e) => setForm({ ...form, subledger: e.target.value })}>
+              <option value="AR">{f.subledgerAr}</option>
+              <option value="AP">{f.subledgerAp}</option>
             </select>
           </label>
           <Input id="recon-account" label={f.accountLabel} className="input mono" value={form.account}
