@@ -63,7 +63,10 @@ public sealed class SupplierAdjustmentService(
         // M7 backstop: serialize approvals per invoice behind a transaction-scoped advisory lock,
         // then read the balance INSIDE it — two concurrent approvals can no longer both clamp
         // against the full remaining balance and jointly over-apply.
-        using var tx = db.Database.BeginTransaction();
+        // join Idem.Wrap's transaction when it opened one (nested BeginTransaction throws — the
+        // approvals endpoint is keyed; same shape as ApInvoiceService.Capture)
+        var ownsTx = db.Database.CurrentTransaction is null;
+        using var tx = ownsTx ? db.Database.BeginTransaction() : null;
         db.Database.ExecuteSql($"SELECT pg_advisory_xact_lock(hashtext({LockKey($"adj:{invoice.Id}")})::bigint)");
 
         // 026 AC1: the credit applies only up to the REMAINING invoice balance; the excess is
@@ -136,7 +139,7 @@ public sealed class SupplierAdjustmentService(
         try
         {
             db.SaveChanges(); // adjustment flip + journal + audit in ONE write
-            tx.Commit(); // releases the per-invoice advisory lock
+            if (ownsTx) tx!.Commit(); // releases the per-invoice advisory lock; keyed requests commit in Idem.Wrap
         }
         catch (DbUpdateConcurrencyException)
         {

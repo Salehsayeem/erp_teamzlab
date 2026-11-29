@@ -117,7 +117,10 @@ public sealed class ContractsService(
                 return (null, "CONTRACT_PRICE_OVERLAP",
                     $"Price line {line.ItemSku} {line.EffectiveFrom:yyyy-MM-dd}..{line.EffectiveTo?.ToString("yyyy-MM-dd") ?? "open"} overlaps an active range (037 AC3).");
 
-        using var tx = db.Database.BeginTransaction();
+        // join Idem.Wrap's transaction when it opened one (nested BeginTransaction throws — the
+        // amendments endpoint is keyed; same shape as ApInvoiceService.Capture)
+        var ownsTx = db.Database.CurrentTransaction is null;
+        using var tx = ownsTx ? db.Database.BeginTransaction() : null;
         LockContractRow(contractId);
         var existing = contracts.PriceLinesForContract(contractId).ToList();
         foreach (var line in request.PriceLines)
@@ -138,7 +141,7 @@ public sealed class ContractsService(
         try
         {
             contracts.Save();
-            tx.Commit();
+            if (ownsTx) tx!.Commit(); // keyed requests commit in Idem.Wrap
         }
         catch (DbUpdateException ex) when (ex.InnerException is NpgsqlException { SqlState: "23505" })
         {
