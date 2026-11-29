@@ -4,19 +4,47 @@ import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { useParams } from "next/navigation";
 import { getDictionary, isLocale, type Locale } from "@/lib/i18n";
+import { fetchMe } from "@/lib/services/api";
 import {
   approveSupplierInvoice,
   fetchSupplierInvoice,
   fetchSupplierInvoiceMatch,
   matchSupplierInvoice,
   overrideDuplicateInvoice,
+  rematchSupplierInvoice,
   type InvoiceMatchRow,
   type SupplierInvoiceRow,
 } from "@/lib/services/finance";
 import { useAuth } from "@/hooks/useAuth";
+import { fmtDay, fmtMoney, fmtNumber } from "@/lib/format";
 import { Badge, Button, ErrorState, Input, LoadingSkeleton, Modal, Table } from "@/components/uikit";
 
 type Phase = "loading" | "error" | "success";
+
+// resolve /me once so gated controls follow the mfg _lib idiom: null permissions
+// (unresolved) → disabled, never enabled by default; false → hidden.
+function usePermissions(token: string | null): string[] | null {
+  const [permissions, setPermissions] = useState<string[] | null>(null);
+  useEffect(() => {
+    if (!token) return;
+    let cancelled = false;
+    void fetchMe(token).then((res) => {
+      if (!cancelled && res.ok) setPermissions(res.data.permissions);
+    });
+    return () => { cancelled = true; };
+  }, [token]);
+  return permissions;
+}
+
+function hasPermission(permissions: string[] | null, perm: string): boolean | null {
+  if (permissions === null) return null;
+  return permissions.includes(perm) || permissions.includes("*");
+}
+
+function fill(template: string, values: Record<string, string>): string {
+  return Object.entries(values).reduce(
+    (acc, [key, value]) => acc.replaceAll(`{${key}}`, value), template);
+}
 
 // Supplier invoice detail (ERP-FINANCE-020/021/022): lines, the two-way match result and named
 // holds, tax provenance, and approval + duplicate-override behind a confirm modal — binding
@@ -32,8 +60,10 @@ export default function ApInvoiceDetailPage() {
   const [phase, setPhase] = useState<Phase>("loading");
   const [busy, setBusy] = useState(false);
   const [banner, setBanner] = useState<string | null>(null);
-  const [modal, setModal] = useState<"approve" | "override" | null>(null);
+  const [modal, setModal] = useState<"approve" | "override" | "rematch" | null>(null);
   const [overrideReason, setOverrideReason] = useState("");
+  const permissions = usePermissions(token);
+  const canRematch = hasPermission(permissions, "ap:write");
 
   const load = useCallback(async () => {
     if (!token || !params.id) return;
@@ -70,6 +100,19 @@ export default function ApInvoiceDetailPage() {
     setMatch(res.data);
     await load();
   }
+  async function doRematch() {
+    if (!token || !params.id) return;
+    setBusy(true);
+    setBanner(null);
+    const res = await rematchSupplierInvoice(token, params.id as string, {});
+    setBusy(false);
+    setModal(null);
+    if (!res.ok) { setBanner(`${d.actionFailed}: ${res.message}`); return; }
+    setMatch(res.data);
+    setBanner(d.rematchDone);
+    await load();
+  }
+
   async function doApprove() {
     if (!token || !params.id) return;
     setBusy(true);
@@ -109,13 +152,17 @@ export default function ApInvoiceDetailPage() {
             <Table caption={d.title} rows={[invoice]} columns={[
               { key: "supplierId", label: t.fin.ap.columns.supplier, mono: true, render: (i) => i.supplierId },
               { key: "document", label: t.fin.ap.columns.document, mono: true, render: (i) => i.supplierDocumentNo },
-              { key: "date", label: t.fin.ap.columns.date, mono: true, render: (i) => i.invoiceDate },
-              { key: "due", label: t.fin.ap.columns.due, mono: true, render: (i) => i.dueDate },
+              { key: "date", label: t.fin.ap.columns.date, mono: true, render: (i) => fmtDay(i.invoiceDate, locale) },
+              { key: "due", label: t.fin.ap.columns.due, mono: true, render: (i) => fmtDay(i.dueDate, locale) },
               { key: "currency", label: t.fin.ap.columns.currency, mono: true, render: (i) => i.currency },
-              { key: "net", label: t.fin.ap.columns.net, mono: true, render: (i) => `${i.currency} ${i.amountNet}` },
-              { key: "tax", label: t.fin.ap.columns.tax, mono: true, render: (i) => `${i.currency} ${i.taxAmount}` },
-              { key: "total", label: t.fin.ap.columns.total, mono: true, render: (i) => `${i.currency} ${i.amountTotal}` },
-              { key: "status", label: t.fin.ap.columns.status, render: (i) => <Badge tone="muted">{i.status}</Badge> },
+              { key: "net", label: t.fin.ap.columns.net, mono: true, render: (i) => fmtMoney(i.amountNet, locale, i.currency) },
+              { key: "tax", label: t.fin.ap.columns.tax, mono: true, render: (i) => fmtMoney(i.taxAmount, locale, i.currency) },
+              { key: "total", label: t.fin.ap.columns.total, mono: true, render: (i) => fmtMoney(i.amountTotal, locale, i.currency) },
+              { key: "status", label: t.fin.ap.columns.status, render: (i) => (
+                <Badge tone={i.status === "Approved" || i.status === "Settled" ? "success" : "muted"}>
+                  {t.fin.ap.statuses[i.status as keyof typeof t.fin.ap.statuses] ?? i.status}
+                </Badge>
+              ) },
               { key: "journalId", label: d.journalLabel, mono: true, render: (i) => i.journalId ?? "—" },
             ]} />
           </section>
@@ -138,7 +185,8 @@ export default function ApInvoiceDetailPage() {
           <section className="card">
             <h2 className="t-title">{d.taxTitle}</h2>
             <p>
-              {invoice.taxResolution} — {invoice.taxJurisdictionCode ?? "—"} / {invoice.taxCodeCode ?? "—"}
+              {d.taxResolutions[invoice.taxResolution as keyof typeof d.taxResolutions] ?? invoice.taxResolution}
+              {" — "}{invoice.taxJurisdictionCode ?? "—"} / {invoice.taxCodeCode ?? "—"}
               {invoice.taxFlagReason ? ` — ${invoice.taxFlagReason}` : ""}
             </p>
           </section>
@@ -167,6 +215,12 @@ export default function ApInvoiceDetailPage() {
                 <Button loading={busy} disabled={busy} onClick={() => void runMatch()}>{d.matchButton}</Button>
               </div>
             ) : null}
+            {invoice.poId && (invoice.status === "Matched" || invoice.status === "OnHold") && canRematch !== false ? (
+              <div style={{ marginBlockStart: 8 }}>
+                <Button variant="secondary" loading={busy} disabled={busy || canRematch === null}
+                  onClick={() => { setBanner(null); setModal("rematch"); }}>{d.rematchButton}</Button>
+              </div>
+            ) : null}
             {invoice.status === "Captured" || invoice.status === "Matched" ? (
               <div style={{ marginBlockStart: 8 }}>
                 <Button onClick={() => setModal("approve")}>{d.approve}</Button>
@@ -178,24 +232,25 @@ export default function ApInvoiceDetailPage() {
             <Table caption={d.linesTitle} rows={invoice.lines} columns={[
               { key: "itemSku", label: d.lineColumns.sku, mono: true, render: (l) => l.itemSku },
               { key: "description", label: d.lineColumns.description, render: (l) => l.description },
-              { key: "qty", label: d.lineColumns.qty, mono: true, render: (l) => l.qty },
-              { key: "unitPrice", label: d.lineColumns.price, mono: true, render: (l) => l.unitPrice },
-              { key: "amount", label: d.lineColumns.amount, mono: true, render: (l) => l.amount },
+              { key: "qty", label: d.lineColumns.qty, mono: true, render: (l) => fmtNumber(l.qty, locale) },
+              { key: "unitPrice", label: d.lineColumns.price, mono: true, render: (l) => fmtMoney(l.unitPrice, locale, invoice.currency) },
+              { key: "amount", label: d.lineColumns.amount, mono: true, render: (l) => fmtMoney(l.amount, locale, invoice.currency) },
               { key: "accountCode", label: d.lineColumns.account, mono: true, render: (l) => l.accountCode },
             ]} />
           </section>
         </>
       ) : null}
       <Modal open={modal !== null} onClose={() => setModal(null)}
-        title={modal === "approve" ? d.approveTitle : d.overrideTitle} closeLabel={d.cancel}>
-        <p>{modal === "approve" ? d.approveBody : d.overrideBody}</p>
+        title={modal === "approve" ? d.approveTitle : modal === "rematch" ? d.matchTitle : d.overrideTitle}
+        closeLabel={d.cancel}>
+        <p>{modal === "approve" ? d.approveBody : modal === "rematch" ? fill(d.rematchBody, { id: invoice?.id ?? "" }) : d.overrideBody}</p>
         {modal === "override" ? (
           <Input id="override-reason" label={d.overrideReasonLabel} value={overrideReason}
             onChange={(e) => setOverrideReason(e.target.value)} />
         ) : null}
         <div>
           <Button loading={busy} disabled={busy}
-            onClick={() => void (modal === "approve" ? doApprove() : doOverride())}>{d.confirm}</Button>
+            onClick={() => void (modal === "approve" ? doApprove() : modal === "rematch" ? doRematch() : doOverride())}>{d.confirm}</Button>
         </div>
       </Modal>
     </div>

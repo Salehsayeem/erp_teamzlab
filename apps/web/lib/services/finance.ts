@@ -613,6 +613,17 @@ export function matchSupplierInvoice(token: string, id: string, body: { qtyToler
   });
 }
 
+// O-1: re-run the two-way match — re-issues the same deterministic match row and
+// refreshes/clears the hold. 409s AP_INVOICE_STATE_ERROR (open-proposal itemization
+// or past-capture states) and AP_MATCH_SOURCE_MISSING (no PO linkage).
+export function rematchSupplierInvoice(token: string, id: string, body: { qtyTolerancePct?: number; priceTolerancePct?: number }) {
+  return apiFetch<InvoiceMatchRow>(`/api/v1/supplier-invoices/${encodeURIComponent(id)}/rematches`, {
+    method: "POST",
+    body,
+    token,
+  });
+}
+
 export function approveSupplierInvoice(token: string, id: string) {
   return apiFetch<SupplierInvoiceRow>(`/api/v1/supplier-invoices/${encodeURIComponent(id)}/approvals`, {
     method: "POST",
@@ -674,12 +685,19 @@ export function approvePaymentProposal(token: string, id: string) {
   });
 }
 
+// O-2: the release view flattens the proposal but carries instructions + exceptions —
+// not the exclusions list a plain proposal view has (API ReleaseView, PaymentProposalService).
+export type PaymentReleaseView = Omit<PaymentProposalRow, "exclusions"> & {
+  instructions: PaymentInstructionRow[];
+  exceptions: PaymentExceptionRow[];
+};
+
 export function releasePaymentProposal(
   token: string,
   id: string,
   body: { providerOutcome?: string; emergency?: boolean; reason?: string },
 ) {
-  return apiFetch<PaymentProposalRow & { instructions: PaymentInstructionRow[]; exceptions: PaymentExceptionRow[] }>(
+  return apiFetch<PaymentReleaseView>(
     `/api/v1/payment-proposals/${encodeURIComponent(id)}/releases`,
     // 025 AC1: the idempotency key makes a retried release return the SAME instructions/reference
     { method: "POST", body, token, headers: { "Idempotency-Key": crypto.randomUUID() } },

@@ -13,7 +13,7 @@ import {
   type InvoiceRow,
 } from "@/lib/services/finance";
 import { useAuth } from "@/hooks/useAuth";
-import { fmtDate, fmtMoney } from "@/lib/format";
+import { fmtDay, fmtMoney } from "@/lib/format";
 import { Badge, Button, EmptyState, ErrorState, Input, LoadingSkeleton, Modal, Table } from "@/components/uikit";
 
 type Phase = "loading" | "error" | "success";
@@ -34,7 +34,6 @@ export default function ArCorrectionsPage() {
   const [form, setForm] = useState({ invoiceId: "", amount: "" });
   const [reason, setReason] = useState("");
   const [formError, setFormError] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
   const [confirm, setConfirm] = useState<
     | { kind: "note"; invoice: InvoiceRow }
     | { kind: "cancel"; invoice: InvoiceRow }
@@ -111,7 +110,7 @@ export default function ArCorrectionsPage() {
               { key: "id", label: f.invoiceColumns.id, mono: true, render: (i) => i.id },
               { key: "customerId", label: f.invoiceColumns.customer, mono: true, render: (i) => i.customerId },
               { key: "total", label: f.invoiceColumns.total, render: (i) => money(i.total, i.currency) },
-              { key: "invoiceDate", label: f.invoiceColumns.date, mono: true, render: (i) => fmtDate(i.invoiceDate, locale) },
+              { key: "invoiceDate", label: f.invoiceColumns.date, mono: true, render: (i) => fmtDay(i.invoiceDate, locale) },
               { key: "actions", label: f.invoiceColumns.actions, render: (i) => (
                 <div className="row-actions">
                   <Button small variant="secondary" onClick={() => setConfirm({ kind: "note", invoice: i })}>{f.noteAction}</Button>
@@ -135,11 +134,13 @@ export default function ArCorrectionsPage() {
               { key: "reason", label: f.noteColumns.reason, render: (n) => n.reason },
               { key: "impact", label: f.noteColumns.impact, render: (n) => money(n.signedImpact, n.currency) },
               { key: "status", label: f.noteColumns.status, render: (n) => (
-                <Badge tone={n.status === "Issued" ? "success" : "muted"}>{n.status}</Badge>
+                <Badge tone={n.status === "Issued" ? "success" : "muted"}>
+                  {f.noteStatuses[n.status as keyof typeof f.noteStatuses] ?? n.status}
+                </Badge>
               ) },
               { key: "journalId", label: f.noteColumns.journal, mono: true, render: (n) => n.journalId ?? "—" },
               { key: "actions", label: f.noteColumns.actions, render: (n) => n.status === "Draft" ? (
-                <Button small loading={busy} onClick={() => setConfirm({ kind: "issue", note: n })}>{f.issueAction}</Button>
+                <Button small onClick={() => setConfirm({ kind: "issue", note: n })}>{f.issueAction}</Button>
               ) : null },
             ]}
           />

@@ -59,8 +59,17 @@ function parseEnvelope<T>(json: unknown, fallbackCode: string): ApiResult<T> {
 }
 
 // dict entries that describe a generic recovery, never a specific explanation — the API
-// message is more useful than these whenever the body carries one
-const GENERIC_DICT_CODES = new Set(["VALIDATION_ERROR"]);
+// message is more useful than these whenever the body carries one. The maker-checker codes
+// below carry a *specific* reason server-side ("the preparer cannot approve their own…")
+// while their dict lines name the wrong cause (click-through F8) — API text wins. The AP
+// rematch codes name the exact blocker (open proposal itemization / missing PO link).
+const GENERIC_DICT_CODES = new Set([
+  "VALIDATION_ERROR",
+  "ALLOCATION_STATE_ERROR",
+  "JOURNAL_APPROVAL_ERROR",
+  "AP_INVOICE_STATE_ERROR",
+  "AP_MATCH_SOURCE_MISSING",
+]);
 
 export async function apiFetch<T>(path: string, opts: ApiOptions = {}): Promise<ApiResult<T>> {
   try {
