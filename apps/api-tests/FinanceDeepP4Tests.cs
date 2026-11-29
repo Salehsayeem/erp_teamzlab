@@ -779,6 +779,116 @@ public class FinanceDeepP4Tests : IClassFixture<TestApiFactory>
         Assert.Equal(HttpStatusCode.NotFound, ghost.StatusCode);
     }
 
+    // Review fix I-1: the receipt-side identity (029 AC1) is re-checked AT COMMIT. Draft-time
+    // checks only see APPROVED allocations, so two pending allocations drafted against one
+    // receipt cannot both be approved: the second approval loses loudly (409, named code),
+    // writes no journal, and the worklist stays consistent (no negative unapplied).
+    [Fact]
+    public async Task Sequential_Over_Allocation_Blocked_At_Approval()
+    {
+        var (periodId, date, monthKey) = await CreatePeriod(111, "ovr");
+        await PlantPostedInvoice("INV-P4-OVR-1", "C-P4-OVR", 1000m, date);
+        await PlantPostedInvoice("INV-P4-OVR-2", "C-P4-OVR", 1000m, date);
+        await PlantReceipt("RCP-P4-OVR-1", "C-P4-OVR", 400m, "BDT", date);
+
+        // two 300 drafts: each passes at draft time because the remainder counts only APPROVED
+        var first = await PostAsync("/api/v1/receipt-candidates/RCP-P4-OVR-1/allocations",
+            new { invoiceId = "INV-P4-OVR-1", amount = 300m, reason = "first settlement" }, Fin);
+        Assert.Equal(HttpStatusCode.Created, first.StatusCode);
+        var firstId = (await Json(first)).GetProperty("data").GetProperty("id").GetString()!;
+        var second = await PostAsync("/api/v1/receipt-candidates/RCP-P4-OVR-1/allocations",
+            new { invoiceId = "INV-P4-OVR-2", amount = 300m, reason = "second settlement" }, Fin);
+        Assert.Equal(HttpStatusCode.Created, second.StatusCode);
+        var secondId = (await Json(second)).GetProperty("data").GetProperty("id").GetString()!;
+
+        // the first approval consumes the remainder (300 of 400)
+        var firstApproved = await PostAsync($"/api/v1/receipt-candidates/RCP-P4-OVR-1/allocations/{firstId}/approvals",
+            new { }, Admin);
+        Assert.Equal(HttpStatusCode.OK, firstApproved.StatusCode);
+
+        // approving the second is refused at commit: 300 asked, 100 left
+        var secondApproved = await PostAsync($"/api/v1/receipt-candidates/RCP-P4-OVR-1/allocations/{secondId}/approvals",
+            new { }, Admin);
+        Assert.Equal(HttpStatusCode.Conflict, secondApproved.StatusCode);
+        var denied = await Json(secondApproved);
+        Assert.Equal("ALLOCATION_STATE_ERROR", denied.GetProperty("error").GetProperty("code").GetString());
+        Assert.Contains("100", denied.GetProperty("error").GetProperty("message").GetString());
+
+        // nothing half-committed: exactly ONE settlement journal for this receipt
+        var journals = await GetAsync("/api/v1/journals", Admin);
+        Assert.Equal(1, journals.GetProperty("data").EnumerateArray()
+            .Count(j => j.GetProperty("memo").GetString()!.Contains("RCP-P4-OVR-1")));
+
+        // the worklist stays consistent: applied 300 + unapplied 100 = received 400 exactly
+        var worklist = await GetAsync("/api/v1/receipt-candidates/unapplied", Fin);
+        var row = worklist.GetProperty("data").EnumerateArray()
+            .Single(r => r.GetProperty("id").GetString() == "RCP-P4-OVR-1");
+        Assert.Equal(300m, row.GetProperty("applied").GetDecimal());
+        Assert.Equal(100m, row.GetProperty("unapplied").GetDecimal());
+
+        // the refused allocation is still Pending, so a corrected retry remains possible
+        var ledger = await GetAsync("/api/v1/receipt-candidates/RCP-P4-OVR-1/allocations", Fin);
+        Assert.Equal("Pending", ledger.GetProperty("data").EnumerateArray()
+            .Single(a => a.GetProperty("id").GetString() == secondId).GetProperty("status").GetString());
+    }
+
+    // Review fix I-2: the AR leg of an allocation is created by its APPROVAL (the settlement
+    // journal), so the 018 expected-side window follows the posting event. A settlement
+    // approved in a later month than its invoice counts in EXACTLY ONE period and never
+    // surfaces as a false timing difference in either.
+    [Fact]
+    public async Task Allocation_Leg_Recon_Follows_The_Approval_Period()
+    {
+        var (invoicePeriod, invoiceDate, invoiceMonth) = await CreatePeriod(112, "aws");
+        const string invoice = "INV-P4-AWS-1";
+        await PlantPostedInvoice(invoice, "C-P4-AWS", 1000m, invoiceDate);
+        await PlantReceipt("RCP-P4-AWS-1", "C-P4-AWS", 600m, "BDT", invoiceDate);
+
+        var allocation = await PostAsync("/api/v1/receipt-candidates/RCP-P4-AWS-1/allocations",
+            new { invoiceId = invoice, amount = 600m, reason = "settled long after the invoice month" }, Fin);
+        Assert.Equal(HttpStatusCode.Created, allocation.StatusCode);
+        var allocationId = (await Json(allocation)).GetProperty("data").GetProperty("id").GetString()!;
+        var approved = await PostAsync($"/api/v1/receipt-candidates/RCP-P4-AWS-1/allocations/{allocationId}/approvals",
+            new { }, Admin);
+        Assert.Equal(HttpStatusCode.OK, approved.StatusCode);
+
+        // the OPEN seeded period covering today, where the settlement journal actually posted
+        var today = DateOnly.FromDateTime(DateTime.UtcNow);
+        var periods = await GetAsync("/api/v1/fiscal-periods", Fin);
+        var currentPeriod = periods.GetProperty("data").EnumerateArray()
+            .Single(p => p.GetProperty("status").GetString() == "Open"
+                && DateOnly.Parse(p.GetProperty("startDate").GetString()!) <= today
+                && DateOnly.Parse(p.GetProperty("endDate").GetString()!) >= today)
+            .GetProperty("id").GetString()!;
+
+        // batch over the INVOICE period: the invoice explains itself; the allocation leg (and
+        // its GL line, posted later) must NOT appear here in any shape
+        var invoiceBatch = await PostAsync("/api/v1/gl-reconciliations",
+            new { subledger = "AR", controlAccount = "1200", periodId = invoicePeriod }, Fin);
+        Assert.Equal(HttpStatusCode.Created, invoiceBatch.StatusCode);
+        var invoiceBatchBody = (await Json(invoiceBatch)).GetProperty("data");
+        Assert.Equal(0, invoiceBatchBody.GetProperty("exceptionCount").GetInt32());
+        Assert.Equal(0m, invoiceBatchBody.GetProperty("subledgerTotals").EnumerateArray()
+            .Where(t => t.GetProperty("currency").GetString() == "BDT")
+            .Sum(t => t.GetProperty("credit").GetDecimal()));
+
+        // batch over the APPROVAL month: expected Cr 600 meets the actual Cr 600, zero exceptions
+        var currentBatch = await PostAsync("/api/v1/gl-reconciliations",
+            new { subledger = "AR", controlAccount = "1200", periodId = currentPeriod }, Fin);
+        Assert.Equal(HttpStatusCode.Created, currentBatch.StatusCode);
+        var currentBatchBody = (await Json(currentBatch)).GetProperty("data");
+        Assert.Equal(0, currentBatchBody.GetProperty("exceptionCount").GetInt32());
+        Assert.Equal(600m, currentBatchBody.GetProperty("subledgerTotals").EnumerateArray()
+            .Single(t => t.GetProperty("currency").GetString() == "BDT").GetProperty("credit").GetDecimal());
+        Assert.Equal(600m, currentBatchBody.GetProperty("glTotals").EnumerateArray()
+            .Single(t => t.GetProperty("currency").GetString() == "BDT").GetProperty("credit").GetDecimal());
+
+        // and the clean current-month batch reconciles (preparer != marker)
+        var reconciled = await PostAsync($"/api/v1/gl-reconciliations/{currentBatchBody.GetProperty("id").GetString()}/mark-reconciled",
+            new { }, Admin);
+        Assert.Equal(HttpStatusCode.OK, reconciled.StatusCode);
+    }
+
     // ---------------------------------------------------------------- item 28
 
     // Brief §7 item 28 — negative authz sweep: R-FIN2 (U-015) holds ar:write + journals:write so
