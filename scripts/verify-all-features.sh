@@ -269,9 +269,12 @@ expect_status 201 "POST allocation (Pending, identity preserved)"
 RAL=$(printf '%s' "$BODY" | jget 'j.data.id')
 req GET /api/v1/receipt-candidates/unapplied "$FIN"
 expect_status 200 "GET unapplied-cash worklist"
-expect_json "(j.data.find(r=>r.id==='$RCP')||{}).unapplied" "5" "applied 5 + unapplied 5 = received 10"
+expect_json "(j.data.find(r=>r.id==='$RCP')||{}).unapplied" "10" "allocation still Pending -> unapplied stays 10 (worklist counts APPROVED applications only)"
 req POST "/api/v1/receipt-candidates/$RCP/allocations/$RAL/approvals" "$ADMIN" '{}'
 expect_status 200 "checker approves the allocation (settlement journal)"
+req GET /api/v1/receipt-candidates/unapplied "$FIN"
+expect_status 200 "GET unapplied-cash worklist after approval"
+expect_json "(j.data.find(r=>r.id==='$RCP')||{}).unapplied" "5" "approved 5 + unapplied 5 = received 10"
 # GL recon over the OPEN period covering today (resolved as P4CUR in the tax block above);
 # the dev DB generally carries unmatched subledger/GL lines, so the batch blocks — assert the
 # envelope error shape, never a 500
@@ -305,6 +308,7 @@ req POST "/api/v1/supplier-invoices/$APV/approvals" "$FIN" '{}'
 expect_status 200 "checker approves the payable (posts the balanced AP journal)"
 expect_json 'j.data.status' "Approved" "payable Approved with its journal"
 
+# WARNING: the release below settles EVERY due payable itemized in the batch on this shared DB
 # payments: batch from the due payable -> checker approval -> idempotent release + replay
 req POST /api/v1/payment-proposals "$FIN2" "{\"bankAccount\":\"SMOKE-BANK-$RUN\",\"asOf\":\"$TODAY_F\"}"
 expect_status 201 "POST /payment-proposals (batch built from due undisputed payables)"
