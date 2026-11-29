@@ -5,6 +5,9 @@
    shadcn/ui-style tokens, extracted values — do not invent colors.
    Theme mechanism: class toggle on <html> ("dark" default, "light" optional),
    persisted to localStorage("theme"). docs/design/ui-direction.md mirrors this file.
+   WCAG 2.2 AA adjustment (2026-11-30): --primary/--success/--destructive and the
+   dark-theme --muted-foreground/--primary-foreground were retuned so every
+   token-derived text pair holds 4.5:1 (ratios: reports/ui-contrast-report.md).
    ========================================================================= */
 
 /* ---- light tokens (reference :root) ---- */
@@ -15,18 +18,18 @@
   --card-foreground: #1c2536;
   --popover: #ffffff;
   --popover-foreground: #1c2536;
-  --primary: #5d87ff;
+  --primary: #3b5edb;
   --primary-foreground: #ffffff;
   --secondary: #49beff;
   --secondary-foreground: #ffffff;
   --muted: #f5f5f5;
   --muted-foreground: #5a6a85;
   --accent: #5d87ff;
-  --destructive: #ef4444;
+  --destructive: #b91c1c;
   --border: #dfe5ef;
   --input: #5a6a85;
   --ring: #5d87ff;
-  --success: #13deb9;
+  --success: #0d8068;
   --warning: #f6b51e;
   --info: #8754ec;
   --sidebar: #ffffff;
@@ -47,11 +50,17 @@ html.dark {
   --popover: #333f55;
   --popover-foreground: #ffffff;
   --muted: #2a3851;
-  --muted-foreground: #7c8fac;
+  --muted-foreground: #9fb0c9;
   --border: #333f55;
   --input: #7c8fac;
   --sidebar: #1c2536;
   --sidebar-foreground: #7c8fac;
+  /* accent/status stay bright on dark for text usage (links, deltas, errors);
+     filled surfaces flip their label to ink via --primary-foreground */
+  --primary: #8aa6ff;
+  --primary-foreground: #1c2536;
+  --success: #13deb9;
+  --destructive: #ff8a8a;
   --page: color-mix(in srgb, var(--background) 72%, #000);
 }
 
@@ -200,7 +209,7 @@ form > * + * { margin-block-start: 12px; }
 form > h2, form > h3, form > h4 { margin-block-start: 20px; }
 form > h2 + *, form > h3 + *, form > h4 + * { margin-block-start: 8px; }
 
-/* ---- buttons: flat, primary #5d87ff ---- */
+/* ---- buttons: flat, filled label = --primary-foreground ---- */
 .btn { display: inline-flex; align-items: center; gap: 8px; padding: 8px 16px; background: var(--primary); border: none; border-radius: var(--radius); color: var(--primary-foreground); font-size: 14px; font-weight: 600; cursor: pointer; text-decoration: none; }
 .btn:hover { background: color-mix(in srgb, var(--primary) 88%, var(--secondary)); text-decoration: none; }
 .btn:active { background: color-mix(in srgb, var(--primary) 75%, var(--foreground)); }
@@ -209,16 +218,18 @@ form > h2 + *, form > h3 + *, form > h4 + * { margin-block-start: 8px; }
 .btn--secondary { background: var(--muted); color: var(--foreground); }
 .btn--secondary:hover { background: color-mix(in srgb, var(--muted) 80%, var(--foreground)); }
 .btn--secondary:disabled { background: var(--muted); }
-.btn--danger { background: var(--destructive); color: #fff; }
+.btn--danger { background: var(--destructive); color: var(--primary-foreground); }
 .btn--danger:hover { background: color-mix(in srgb, var(--destructive) 85%, #000); }
 .btn--sm { padding: 2px 8px; font-size: 12px; }
 .btn__spinner { width: 12px; height: 12px; border: 2px solid currentcolor; border-right-color: transparent; border-radius: 50%; animation: spin 0.8s linear infinite; }
 @keyframes spin { to { transform: rotate(360deg); } }
 
-/* ---- badges: solid pills, white text on tone (adopted from reference theme) ---- */
-.badge { display: inline-flex; align-items: center; padding: 3px 10px; border: none; border-radius: 999px; font-size: 12px; font-weight: 600; color: #fff; background: var(--muted-foreground); }
+/* ---- badges: solid pills (adopted from reference theme); labels use
+   --primary-foreground (white on darkened fills in light, ink on bright fills
+   in dark) except warning, whose amber can only carry ink at AA ---- */
+.badge { display: inline-flex; align-items: center; padding: 3px 10px; border: none; border-radius: 999px; font-size: 12px; font-weight: 600; color: var(--primary-foreground); background: var(--muted-foreground); }
 .badge--success { background: var(--success); }
-.badge--warning { background: var(--warning); }
+.badge--warning { background: var(--warning); color: #1c2536; }
 .badge--danger { background: var(--destructive); }
 .badge--info { background: var(--primary); }
 .badge--muted { background: var(--muted); color: var(--muted-foreground); }
