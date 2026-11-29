@@ -98,3 +98,26 @@ public record CreateRecoveryClassificationRequest(string JournalId, int LineInde
 // 040 (Q-F9 ratified): per-transaction withholding compute with certificate gating
 public record CreateWithholdingRequest(string PaymentRef, string JurisdictionCode, string CounterpartyId,
     decimal Basis, DateOnly TestDate, string? CertificateRef = null);
+
+// --- FINANCE-deep P4 — AR close (028/029/030/018/012) ---
+
+// 028: correction documents against an issued invoice; reason is the configured correction
+// reason (mandatory), amount defaults to the invoice's open amount
+public record CreateCreditNoteRequest(string? Reason, decimal? Amount = null);
+public record CreateCancellationRequest(string? Reason);
+
+// 029: invoice-targeted allocation; amount is in the RECEIPT currency and defaults to the
+// unapplied remainder; 030: on-account application / refund of the unapplied remainder
+public record AllocateReceiptRequest(string? InvoiceId, decimal? Amount = null, string? Reason = null);
+public record ApplyReceiptRequest(string? Reason, decimal? Amount = null);
+public record RefundReceiptRequest(string? Reason, decimal? Amount = null);
+
+// 018: one reconciliation batch attempt per subledger + control account + period
+public record CreateGlReconciliationRequest(string? Subledger, string? ControlAccount, string? PeriodId);
+
+// 012: recurring template (lines must balance) + generation windows (yyyy-MM schedule keys)
+public record RecurringLineInput(string AccountCode, string AccountName, decimal Debit, decimal Credit,
+    Dictionary<string, string>? Dimensions = null);
+public record CreateRecurringTemplateRequest(string? Name, string? Memo, IReadOnlyList<RecurringLineInput>? Lines,
+    string? StartPeriod);
+public record GenerateRecurringRequest(IReadOnlyList<string>? Periods);

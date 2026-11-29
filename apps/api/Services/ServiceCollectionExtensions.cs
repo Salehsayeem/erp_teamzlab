@@ -139,6 +139,17 @@ public static class ServiceCollectionExtensions
         // FINANCE-deep P2 — tax engine (033/034/036/039/040/041/042; publications ride the
         // landed TaxCodeService machinery through the shared ITaxCodeRepository)
         services.AddScoped<ITaxProfileService, TaxProfileService>();
+        // FINANCE-deep P3 — AP capture/matching (019–022), payment proposals (023–025) over the
+        // Q-F4 provider stub, supplier adjustments (026); 019 subroutes ride SuppliersController
+        services.AddScoped<IApInvoiceService, ApInvoiceService>();
+        services.AddScoped<IPaymentProposalService, PaymentProposalService>();
+        services.AddScoped<IPaymentProvider, PaymentProviderStub>();
+        services.AddScoped<ISupplierAdjustmentService, SupplierAdjustmentService>();
+        // FINANCE-deep P4 — AR close (028 credit notes/cancellations, 029 allocation,
+        // 030 apply/refund, 018 GL reconciliation, 012 recurring templates)
+        services.AddScoped<IArCloseService, ArCloseService>();
+        services.AddScoped<IGlReconciliationService, GlReconciliationService>();
+        services.AddScoped<IRecurringJournalService, RecurringJournalService>();
         return services;
     }
 }

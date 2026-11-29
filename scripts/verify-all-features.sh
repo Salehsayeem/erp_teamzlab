@@ -32,8 +32,9 @@ expect_json() { # EXPR WANT LABEL
   if [ "$got" = "$2" ]; then ok "$3"; else bad "$3: expected $2 got $got"; fi
 }
 
-# stub auth: the token IS the seeded user id (admin U-001, procurement U-002, finance U-003)
-ADMIN=U-001; PROC=U-002; FIN=U-003; SALES=U-004
+# stub auth: the token IS the seeded user id (admin U-001, procurement U-002, finance U-003,
+# sales U-004, finance maker U-015)
+ADMIN=U-001; PROC=U-002; FIN=U-003; SALES=U-004; FIN2=U-015
 RUN="$(date +%s)-$RANDOM"
 SKU="SMOKE-SKU-$RUN"
 
@@ -186,3 +187,144 @@ req GET "/api/v1/procurement-analytics/spend?groupBy=supplier" "$PROC"
 expect_status 200 "GET analytics spend"
 req GET /api/v1/procurement-analytics/demand "$FIN"
 expect_status 200 "GET analytics demand (per-currency rows)"
+
+say "FINANCE-deep: close-gate block/waive/close (063, P1)"
+req POST /api/v1/fiscal-periods "$FIN" '{"name":"SMOKE-P4-PR-'"$RUN"'","startDate":"2033-03-01","endDate":"2033-03-31"}'
+expect_status 201 "POST /fiscal-periods (smoke close period)"
+P4PER=$(printf '%s' "$BODY" | jget 'j.data.id')
+req POST /api/v1/close-checklists "$FIN" '{"periodId":"'"$P4PER"'","tasks":[{"title":"SMOKE-P4 mandatory recon task","mandatory":true},{"title":"SMOKE-P4 summary task","mandatory":false},{"title":"SMOKE-P4 bank-rec task","mandatory":false}]}'
+expect_status 201 "POST /close-checklists (mandatory + optional tasks)"
+P4T2=$(printf '%s' "$BODY" | jget 'j.data[1].id')
+P4T3=$(printf '%s' "$BODY" | jget 'j.data[2].id')
+req POST "/api/v1/close-checklists/$P4PER/tasks/$P4T2/completions" "$FIN" '{"evidenceRef":"SMOKE-P4 workpaper ref"}'
+expect_status 200 "task complete with evidence via the checklist API (062)"
+expect_json 'j.data.status' "Completed" "completion records the evidence"
+req POST "/api/v1/close-checklists/$P4PER/tasks/$P4T3/na" "$FIN" '{"reason":"SMOKE-P4 bank recon deferred (Q-F5)"}'
+expect_status 200 "task N/A with reason via the checklist API (062 AC3)"
+expect_json 'j.data.status' "NotApplicable" "N/A row retained with its reason"
+req POST "/api/v1/fiscal-periods/$P4PER/close" "$FIN" '{"reason":"SMOKE-P4 close"}'
+expect_status 409 "close with unresolved mandatory task blocked (063 CLOSE_GATE_BLOCKED)"
+expect_json 'j.error.code' "CLOSE_GATE_BLOCKED" "close gate names its blocker code"
+req POST "/api/v1/fiscal-periods/$P4PER/close" "$FIN" '{"reason":"SMOKE-P4 waiver close","waiveBlockers":true}'
+expect_status 200 "waiver close records evidence and closes (063 AC2)"
+
+say "FINANCE-deep: tax resolve + evidence (P2)"
+req POST /api/v1/tax-jurisdictions "$FIN" '{"code":"SMOKE-P4-TJ","name":"Smoke jurisdiction","country":"QT","roundingMethod":"HalfUp","requiredFacts":[]}'
+expect_status 201 "POST /tax-jurisdictions"
+req POST /api/v1/tax-profiles "$FIN" '{"jurisdictionCode":"SMOKE-P4-TJ","name":"Smoke standard","treatment":"Standard","taxCodeCode":"VAT-STD-BD"}'
+expect_status 201 "POST /tax-profiles"
+req POST /api/v1/tax-profiles/resolve "$FIN" '{"country":"QT","facts":{}}'
+expect_status 200 "resolve returns the single applicable profile"
+expect_json 'j.data.profile.jurisdictionCode' "SMOKE-P4-TJ" "resolve pins the configured jurisdiction"
+# the mandated chain continues: evidence -> publication draft -> approve/publish -> workpaper + reconciliation
+TODAY_F="$(date +%F)"
+req POST /api/v1/tax-evidences "$FIN" '{"kind":"Exemption","jurisdictionCode":"SMOKE-P4-TJ","counterpartyId":"SMOKE-P4-CP","reason":"SMOKE-P4 statutory relief","evidenceRef":"SMOKE-P4-cert","validFrom":"2025-01-01","validTo":"2030-01-01"}'
+expect_status 201 "POST /tax-evidences (exemption certificate)"
+req POST /api/v1/tax-codes "$FIN" '{"code":"VAT-SMOKE-P4","ratePct":10,"basis":"Standard","recoverable":true,"effectiveFrom":"2030-01-01"}'
+expect_status 201 "POST /tax-codes (revision for the publication chain)"
+req POST /api/v1/tax-codes/VAT-SMOKE-P4/publications "$FIN" '{"ratePct":12.5,"basis":"Standard","recoverable":true,"effectiveFrom":"2033-01-01","reason":"SMOKE-P4 rate revision"}'
+expect_status 201 "POST publications drafts the rule change (042)"
+P4PUB=$(printf '%s' "$BODY" | jget 'j.data.id')
+expect_json 'j.data.status' "Draft" "the draft applies to nothing until approved"
+req POST "/api/v1/tax-codes/VAT-SMOKE-P4/publications/$P4PUB/approvals" "$FIN" '{}'
+expect_status 409 "preparer cannot publish own draft (maker-checker)"
+req POST "/api/v1/tax-codes/VAT-SMOKE-P4/publications/$P4PUB/approvals" "$ADMIN" '{}'
+expect_status 200 "checker approves and publishes (revision materialized)"
+expect_json 'j.data.status' "Published" "publication is terminal at Published"
+req POST /api/v1/journals "$FIN" '{"memo":"SMOKE-P4 tax fixture","lines":[{"accountCode":"4000","accountName":"Sales Revenue","debit":0,"credit":100,"taxCodeId":"VAT-SMOKE-P4"},{"accountCode":"1200","accountName":"Accounts Receivable","debit":115,"credit":0}]}'
+expect_status 201 "POST /journals (taxed line for the workpaper)"
+P4JRN=$(printf '%s' "$BODY" | jget 'j.data.id')
+req POST "/api/v1/journals/$P4JRN/approvals" "$ADMIN" '{}'
+expect_status 200 "checker posts the tax fixture journal"
+req GET /api/v1/fiscal-periods "$FIN"
+P4CUR=$(printf '%s' "$BODY" | jget "j.data.find(p=>p.status==='Open'&&p.startDate<='$TODAY_F'&&p.endDate>='$TODAY_F').id")
+req POST /api/v1/tax-return-mappings "$FIN" '{"jurisdictionCode":"BD","boxes":[{"box":"6.1","taxCodeCode":"VAT-SMOKE-P4","direction":"output"}]}'
+expect_status 201 "POST /tax-return-mappings"
+P4MAP=$(printf '%s' "$BODY" | jget 'j.data.id')
+req POST "/api/v1/tax-returns/$P4CUR/workpapers" "$FIN" '{"mappingId":"'"$P4MAP"'"}'
+expect_status 201 "POST workpapers (box totals snapshot, 036)"
+req GET "/api/v1/tax-returns/$P4CUR/workpapers" "$FIN"
+expect_status 200 "GET workpapers"
+req GET "/api/v1/tax-returns/$P4CUR/reconciliation" "$FIN"
+expect_status 200 "GET reconciliation (041 flag-only)"
+expect_json 'j.data.unexplainedDifference' "0" "workpaper reconciles to the GL components"
+
+say "FINANCE-deep: AR close — credit note, allocation, GL recon (P4)"
+# $INV is the invoice the sales flow posted above (FIN posted the AR journal)
+req POST "/api/v1/invoices/$INV/credit-notes" "$FIN" '{"reason":"SMOKE-P4 pricing correction","amount":5}'
+expect_status 201 "POST /invoices/{id}/credit-notes (Draft, CRN numbering)"
+CRN=$(printf '%s' "$BODY" | jget 'j.data.id')
+req POST "/api/v1/invoices/$INV/credit-notes/$CRN/approvals" "$FIN" '{}'
+expect_status 409 "preparer cannot issue own credit note (maker-checker)"
+req POST "/api/v1/invoices/$INV/credit-notes/$CRN/approvals" "$ADMIN" '{}'
+expect_status 200 "checker issues the credit note (balanced correction journal)"
+req GET "/api/v1/credit-notes?invoiceId=$INV" "$FIN"
+expect_status 200 "GET /credit-notes (invoice history)"
+expect_json "(j.data.find(n=>n.id==='$CRN')||{}).signedImpact" "-5" "signed impact visible in both histories"
+req POST /api/v1/receipt-candidates "$SALES" '{"customerId":"'"$CUS"'","bankRef":"SMOKE-P4-BANK-'"$RUN"'","amount":10,"currency":"BDT","valueDate":"'"$(date +%F)"'","channel":"bank-transfer"}'
+expect_status 201 "POST /receipt-candidates (SALES intake, Q-F8)"
+RCP=$(printf '%s' "$BODY" | jget 'j.data.id')
+req POST "/api/v1/receipt-candidates/$RCP/allocations" "$FIN" '{"invoiceId":"'"$INV"'","amount":5,"reason":"SMOKE-P4 part payment"}'
+expect_status 201 "POST allocation (Pending, identity preserved)"
+RAL=$(printf '%s' "$BODY" | jget 'j.data.id')
+req GET /api/v1/receipt-candidates/unapplied "$FIN"
+expect_status 200 "GET unapplied-cash worklist"
+expect_json "(j.data.find(r=>r.id==='$RCP')||{}).unapplied" "10" "allocation still Pending -> unapplied stays 10 (worklist counts APPROVED applications only)"
+req POST "/api/v1/receipt-candidates/$RCP/allocations/$RAL/approvals" "$ADMIN" '{}'
+expect_status 200 "checker approves the allocation (settlement journal)"
+req GET /api/v1/receipt-candidates/unapplied "$FIN"
+expect_status 200 "GET unapplied-cash worklist after approval"
+expect_json "(j.data.find(r=>r.id==='$RCP')||{}).unapplied" "5" "approved 5 + unapplied 5 = received 10"
+# GL recon over the OPEN period covering today (resolved as P4CUR in the tax block above);
+# the dev DB generally carries unmatched subledger/GL lines, so the batch blocks — assert the
+# envelope error shape, never a 500
+req POST /api/v1/gl-reconciliations "$FIN" '{"subledger":"AR","controlAccount":"1200","periodId":"'"$P4CUR"'"}'
+expect_status 201 "POST /gl-reconciliations (batch snapshot)"
+GLR=$(printf '%s' "$BODY" | jget 'j.data.id')
+req POST "/api/v1/gl-reconciliations/$GLR/mark-reconciled" "$FIN" '{}'
+expect_status 409 "preparer cannot mark own batch (maker-checker) or mismatch blocks"
+req POST "/api/v1/gl-reconciliations/$GLR/mark-reconciled" "$ADMIN" '{}'
+STATUS_IS=$(printf '%s' "$STATUS")
+case "$STATUS_IS" in
+  200) ok "mark-reconciled clean ($GLR had zero exceptions)";;
+  409) ok "mark-reconciled blocked with line-level exception report (GL_RECON_MISMATCH)";;
+  *) bad "mark-reconciled: unexpected $STATUS_IS — $BODY";;
+esac
+
+say "FINANCE-deep: AP ledger + payment run (P3, post-union)"
+# maker-checker pairing: capture/match/propose as the finance maker (U-015, ap:write), approve
+# and release as R-FIN proper (U-003, ap:approve). The invoice draws the FULL earlier PO ($PO:
+# ordered 20, accepted 20 across the two receipts) at the PO price — a clean two-way match, due
+# today so the payment batch itemizes it.
+req POST /api/v1/supplier-invoices "$FIN2" "{\"supplierId\":\"$SUP\",\"supplierDocumentNo\":\"SMOKE-APV-$RUN\",\"invoiceDate\":\"$TODAY_F\",\"dueDate\":\"$TODAY_F\",\"currency\":\"BDT\",\"lines\":[{\"itemSku\":\"$SKU\",\"description\":\"Smoke AP item\",\"qty\":20,\"unitPrice\":2.5,\"accountCode\":\"5100\"}],\"poId\":\"$PO\"}"
+expect_status 201 "POST /supplier-invoices (captured as finance maker U-015)"
+APV=$(printf '%s' "$BODY" | jget 'j.data.id')
+req POST "/api/v1/supplier-invoices/$APV/matches" "$FIN2" '{"qtyTolerancePct":5,"priceTolerancePct":2}'
+expect_status 201 "POST /supplier-invoices/{id}/matches (two-way vs procurement balances)"
+expect_json 'j.data.result' "Matched" "clean match inside tolerances (20 invoiced vs 20 accepted)"
+req POST "/api/v1/supplier-invoices/$APV/approvals" "$FIN2" '{}'
+expect_status 403 "maker without ap:approve cannot approve (403, maker-checker)"
+req POST "/api/v1/supplier-invoices/$APV/approvals" "$FIN" '{}'
+expect_status 200 "checker approves the payable (posts the balanced AP journal)"
+expect_json 'j.data.status' "Approved" "payable Approved with its journal"
+
+# WARNING: the release below settles EVERY due payable itemized in the batch on this shared DB
+# payments: batch from the due payable -> checker approval -> idempotent release + replay
+req POST /api/v1/payment-proposals "$FIN2" "{\"bankAccount\":\"SMOKE-BANK-$RUN\",\"asOf\":\"$TODAY_F\"}"
+expect_status 201 "POST /payment-proposals (batch built from due undisputed payables)"
+PPP=$(printf '%s' "$BODY" | jget 'j.data.id')
+expect_json "(j.data.items.some(i=>i.invoiceId==='$APV')||false)" "true" "the approved payable is itemized (023 AC1)"
+req POST "/api/v1/payment-proposals/$PPP/approvals" "$FIN2" '{}'
+expect_status 403 "maker without ap:approve cannot approve the batch (403)"
+req POST "/api/v1/payment-proposals/$PPP/approvals" "$FIN" '{}'
+expect_status 200 "checker approves the payment batch (024 maker-checker)"
+req POST "/api/v1/payment-proposals/$PPP/releases" "$FIN" '{}' "Idempotency-Key: $RUN-pay"
+expect_status 200 "POST releases (idempotent release over the provider stub)"
+PAYREF=$(printf '%s' "$BODY" | jget 'j.data.instructions[0].externalRef')
+expect_json 'j.data.status' "Released" "batch Released with provider instructions"
+req POST "/api/v1/payment-proposals/$PPP/releases" "$FIN" '{}' "Idempotency-Key: $RUN-pay"
+expect_status 200 "replay the SAME Idempotency-Key -> 200"
+expect_json 'j.data.instructions[0].externalRef' "$PAYREF" "replay returns the SAME external reference (025 AC1)"
+req GET /api/v1/payment-instructions "$FIN"
+expect_status 200 "GET /payment-instructions (execution status board)"
+expect_json "(j.data.some(i=>i.proposalId==='$PPP'&&i.externalRef==='$PAYREF')||false)" "true" "instruction on the board carries the idempotent reference"

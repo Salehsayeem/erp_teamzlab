@@ -119,7 +119,7 @@ export default function TaxJurisdictionsPage() {
               { key: "code", label: f.columns.code, mono: true, render: (j) => j.code },
               { key: "name", label: f.columns.name, render: (j) => j.name },
               { key: "country", label: f.columns.country, mono: true, render: (j) => j.country },
-              { key: "rounding", label: f.columns.rounding, render: (j) => j.roundingMethod },
+              { key: "rounding", label: f.columns.rounding, render: (j) => f.roundings[j.roundingMethod as keyof typeof f.roundings] ?? j.roundingMethod },
               { key: "facts", label: f.columns.facts, render: (j) =>
                 j.requiredFacts.length === 0 ? f.factsNone : j.requiredFacts.join(", ") },
               { key: "provisional", label: f.columns.provisional, render: (j) => (
@@ -143,8 +143,8 @@ export default function TaxJurisdictionsPage() {
           <label className="field" htmlFor="jur-rounding">
             {f.roundingLabel}
             <select id="jur-rounding" value={form.rounding} onChange={(e) => setForm({ ...form, rounding: e.target.value })}>
-              <option value="HalfUp">HalfUp</option>
-              <option value="HalfEven">HalfEven</option>
+              <option value="HalfUp">{f.roundings.HalfUp}</option>
+              <option value="HalfEven">{f.roundings.HalfEven}</option>
             </select>
           </label>
           <Input id="jur-facts" label={f.factsLabel} value={form.facts}

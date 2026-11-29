@@ -198,7 +198,8 @@ public sealed class ReceiptInspectionService(
     }
 
     // 060/Q-P6 read handoff: ordered/received/rejected/accepted(invoice-matchable)/remaining with
-    // calc time + source version. POs carry no currency column yet — surfaced as null (documented).
+    // calc time + source version. Q-F3 (ratified): POs carry an additive currency column now
+    // (default BDT), so the documented null is closed and AP matching is currency-aware.
     public object? Balances(string orderId)
     {
         var po = orders.FindPo(orderId);
@@ -210,7 +211,7 @@ public sealed class ReceiptInspectionService(
         return new
         {
             orderId, ordered, received, rejected, accepted, remaining = ordered - accepted,
-            currency = (string?)null, calculatedAt = DateTimeOffset.UtcNow, sourceVersion = po.Version,
+            currency = po.Currency, calculatedAt = DateTimeOffset.UtcNow, sourceVersion = po.Version,
         };
     }
 

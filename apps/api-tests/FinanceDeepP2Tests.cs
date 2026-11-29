@@ -521,6 +521,43 @@ public class FinanceDeepP2Tests : IClassFixture<TestApiFactory>
         Assert.Equal(HttpStatusCode.NotFound, ghost.StatusCode);
     }
 
+    // 042 supersede semantics — an open-ended revision (the seeded VAT-STD-BD shape) cannot block
+    // its successor: drafting over it succeeds, a backdated candidate still conflicts (032 AC1),
+    // and approval closes the open end at the successor's from-date (day precision) in the SAME
+    // transaction that materializes the new revision. Without this, every candidate date overlaps
+    // and the publication workflow is dead on any open-ended seed.
+    [Fact]
+    public async Task Draft_Over_Open_Ended_Revision_Supersedes_It_At_Approval()
+    {
+        var from = MonthStart(Today).AddMonths(92);
+        var code = await CreateTaxCode("VAT-P2SUP", 15m, "Standard", recoverable: true, from); // open end
+        Assert.Equal("TC-VAT-P2SUP-V1", code);
+
+        // a candidate starting at/before the open revision still competes with it — refused
+        var backdated = await PostAsync($"/api/v1/tax-codes/{code}/publications",
+            new { ratePct = 10m, basis = "Standard", recoverable = true,
+                effectiveFrom = from.AddDays(-1), effectiveTo = (DateOnly?)null, reason = "backdated" }, Fin);
+        Assert.Equal(HttpStatusCode.Conflict, backdated.StatusCode);
+        Assert.Equal("TAX_CODE_OVERLAP", (await Json(backdated)).GetProperty("error").GetProperty("code").GetString());
+
+        // a true successor drafts cleanly over the open end (was TAX_CODE_OVERLAP before the fix)
+        var draft = await PostAsync($"/api/v1/tax-codes/{code}/publications",
+            new { ratePct = 12.5m, basis = "Standard", recoverable = true,
+                effectiveFrom = from.AddYears(1), effectiveTo = (DateOnly?)null, reason = "rate revision" }, Fin);
+        Assert.Equal(HttpStatusCode.Created, draft.StatusCode);
+        var pubId = (await Json(draft)).GetProperty("data").GetProperty("id").GetString()!;
+
+        // approval materializes v2 AND bounds v1 in one commit — disjoint ranges (032 AC1) hold
+        var approved = await PostAsync($"/api/v1/tax-codes/{code}/publications/{pubId}/approvals", new { }, Admin);
+        Assert.Equal(HttpStatusCode.OK, approved.StatusCode);
+
+        var revisions = (await GetAsync("/api/v1/tax-codes", Fin)).GetProperty("data").EnumerateArray().ToList();
+        var v1 = revisions.First(c => c.GetProperty("id").GetString() == "TC-VAT-P2SUP-V1");
+        var v2 = revisions.First(c => c.GetProperty("id").GetString() == "TC-VAT-P2SUP-V2");
+        Assert.Equal(from.AddYears(1).AddDays(-1), DateOnly.Parse(v1.GetProperty("effectiveTo").GetString()!));
+        Assert.Equal(from.AddYears(1), DateOnly.Parse(v2.GetProperty("effectiveFrom").GetString()!));
+    }
+
     // 036 AC1/AC2 — workpaper box totals equal the sum of eligible source components with the
     // mapping version shown; a changed mapping is a NEW version and never silently alters a
     // previously created snapshot.
@@ -589,6 +626,35 @@ public class FinanceDeepP2Tests : IClassFixture<TestApiFactory>
         Assert.Equal(HttpStatusCode.NotFound, noPeriod.StatusCode);
         var noMapping = await PostAsync($"/api/v1/tax-returns/{periodId}/workpapers", new { mappingId = "TRN-9999" }, Fin);
         Assert.Equal(HttpStatusCode.NotFound, noMapping.StatusCode);
+    }
+
+    // FINDING-1 contract pin — mappings serialize the stored boxesJson as a `boxes` ARRAY (the
+    // same shape as workpaper rows); a raw `boxesJson` string leaks to the client and crashes the
+    // workpapers UI (m.boxes.map on undefined), permanently once any mapping exists.
+    [Fact]
+    public async Task Return_Mapping_Payloads_Serialize_Boxes_As_An_Array()
+    {
+        await CreateJurisdiction("JR44", "Q4");
+        var created = await PostAsync("/api/v1/tax-return-mappings",
+            new { jurisdictionCode = "JR44", boxes = new object[]
+            {
+                new { box = "6.1", taxCodeCode = "VAT-STD-BD", direction = "output" },
+            } }, Fin);
+        Assert.Equal(HttpStatusCode.Created, created.StatusCode);
+        var createBody = (await Json(created)).GetProperty("data");
+        Assert.Equal(1, createBody.GetProperty("version").GetInt32());
+        Assert.Equal(JsonValueKind.Array, createBody.GetProperty("boxes").ValueKind);
+        Assert.False(createBody.TryGetProperty("boxesJson", out _));
+
+        var list = await GetAsync("/api/v1/tax-return-mappings", Fin);
+        var row = list.GetProperty("data").EnumerateArray()
+            .First(m => m.GetProperty("jurisdictionCode").GetString() == "JR44");
+        Assert.Equal(JsonValueKind.Array, row.GetProperty("boxes").ValueKind);
+        Assert.False(row.TryGetProperty("boxesJson", out _));
+        var box = row.GetProperty("boxes").EnumerateArray().First();
+        Assert.Equal("6.1", box.GetProperty("box").GetString());
+        Assert.Equal("VAT-STD-BD", box.GetProperty("taxCodeCode").GetString());
+        Assert.Equal("output", box.GetProperty("direction").GetString());
     }
 
     // 041 AC1/AC2 — reconciliation shows zero unexplained difference on a balanced fixture;

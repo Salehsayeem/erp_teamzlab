@@ -32,6 +32,14 @@ import {
 type Phase = "loading" | "error" | "success";
 type BoxRow = { box: string; taxCodeCode: string; direction: string };
 
+// unexpected payload shapes degrade to an empty boxes cell; a malformed top-level payload trips the error state
+function asBoxes(value: unknown): BoxRow[] {
+  const raw = typeof value === "string"
+    ? (() => { try { return JSON.parse(value) as unknown; } catch { return null; } })()
+    : value;
+  return Array.isArray(raw) ? (raw as BoxRow[]) : [];
+}
+
 // Finance tax workpapers (ERP-FINANCE-036/041): return-box workpapers snapshot the posted tax
 // components of a period under a mapping version; the reconciliation flags missing/duplicate
 // sources with id + amount and never adjusts posted data.
@@ -76,7 +84,7 @@ export default function TaxWorkpapersPage() {
       fetchTaxMappings(token),
       fetchTaxJurisdictions(token),
     ]);
-    if (p.ok && c.ok && m.ok && j.ok) {
+    if (p.ok && c.ok && m.ok && j.ok && Array.isArray(m.data)) {
       setPeriods(p.data);
       setCodes(c.data);
       setMappings(m.data);
@@ -139,16 +147,16 @@ export default function TaxWorkpapersPage() {
       <section className="card">
         <h2 className="t-title">{f.mappingTitle}</h2>
         {mappings !== null && mappings.length === 0 ? (
-          <EmptyState title={f.empty} />
+          <EmptyState title={f.mappingsEmpty} />
         ) : (
           <Table
             caption={f.mappingTitle}
             rows={mappings ?? []}
             columns={[
-              { key: "id", label: "ID", mono: true, render: (m) => m.id },
-              { key: "jurisdictionCode", label: t.fin.taxJur.columns.country, mono: true, render: (m) => m.jurisdictionCode },
+              { key: "id", label: f.columns.id, mono: true, render: (m) => m.id },
+              { key: "jurisdictionCode", label: f.columns.jurisdiction, mono: true, render: (m) => m.jurisdictionCode },
               { key: "version", label: f.mappingVersion, mono: true, render: (m) => `v${m.version}` },
-              { key: "boxes", label: t.fin.taxJur.columns.facts, render: (m) => m.boxes.map((b) => `${b.box}←${b.taxCodeCode}`).join(", ") },
+              { key: "boxes", label: f.columns.box, render: (m) => asBoxes(m.boxes).map((b) => `${b.box}←${b.taxCodeCode}`).join(", ") },
             ]}
           />
         )}
@@ -222,7 +230,7 @@ export default function TaxWorkpapersPage() {
             caption={f.workpaperTitle}
             rows={workpapers ?? []}
             columns={[
-              { key: "id", label: "ID", mono: true, render: (w) => w.id },
+              { key: "id", label: f.columns.id, mono: true, render: (w) => w.id },
               { key: "mappingVersion", label: f.mappingVersion, mono: true, render: (w) => `v${w.mappingVersion}` },
               { key: "boxes", label: f.columns.box, render: (w) => w.boxes.map((b) => `${b.box}: ${b.amount}`).join(" · ") },
               { key: "sourceCount", label: f.columns.sources, render: (w) => f.sourceCount.replace("{count}", String(w.sourceCount)) },
@@ -257,7 +265,7 @@ export default function TaxWorkpapersPage() {
                       {fl.kind === "duplicate" ? f.flagDuplicate : f.flagMissing}
                     </Badge>
                   ) },
-                  { key: "sourceId", label: "ID", mono: true, render: (fl) => fl.sourceId },
+                  { key: "sourceId", label: f.columns.id, mono: true, render: (fl) => fl.sourceId },
                   { key: "amount", label: f.columns.amount, mono: true, render: (fl) => String(fl.amount) },
                 ]}
               />

@@ -21,7 +21,7 @@ public interface ITaxProfileService
     (object? published, string? code, string? message) ApprovePublication(CurrentUser user, string pubId);
 
     object ListMappings(string? jurisdictionCode);
-    (TaxReturnMapping? mapping, string? code, string? message) CreateMapping(CurrentUser user, CreateTaxReturnMappingRequest request);
+    (object? mapping, string? code, string? message) CreateMapping(CurrentUser user, CreateTaxReturnMappingRequest request);
     object ListWorkpapers(string periodId);
     (object? workpaper, string? code, string? message) CreateWorkpaper(CurrentUser user, string periodId, CreateTaxWorkpaperRequest request);
     (object? recon, string? code, string? message) Reconcile(string periodId);

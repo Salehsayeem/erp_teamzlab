@@ -16,7 +16,8 @@ public record PurchaseOrder(
     string Id, string TenantId, string LegalEntityId, string SupplierId, PoStatus Status,
     string CreatedBy, DateTimeOffset CreatedAt,
     string? ApprovedBy = null, DateTimeOffset? ApprovedAt = null, string? RejectionReason = null,
-    int Version = 1) // bumped on approved material change orders (052/053 ack version pin)
+    int Version = 1, // bumped on approved material change orders (052/053 ack version pin)
+    string Currency = "BDT") // FINANCE-deep P3 Q-F3 (ratified): additive currency column, default BDT — closes the documented null in ReceiptInspectionService.Balances so AP matching is no longer currency-blind
 {
     public List<PoLine> Lines { get; set; } = [];
     public PurchaseOrder(string id, string tenantId, string legalEntityId, string supplierId, PoStatus status,

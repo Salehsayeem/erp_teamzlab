@@ -456,3 +456,558 @@ export function fetchTaxAuditExport(token: string, schema: string, periodId: str
     { token },
   );
 }
+
+// --- FINANCE-deep P3 AP (019-026): supplier invoices, matching, payments, adjustments -------
+
+export type SupplierInvoiceLineRow = {
+  itemSku: string;
+  description: string;
+  qty: number;
+  unitPrice: number;
+  amount: number;
+  accountCode: string;
+};
+
+export type SupplierInvoiceRow = {
+  id: string;
+  supplierId: string;
+  supplierDocumentNo: string;
+  invoiceDate: string;
+  dueDate: string;
+  currency: string;
+  amountNet: number;
+  taxAmount: number;
+  amountTotal: number;
+  poId: string | null;
+  status: string;
+  taxResolution: string;
+  taxJurisdictionCode: string | null;
+  taxCodeCode: string | null;
+  taxFlagReason: string | null;
+  holdReason: string | null;
+  duplicateOfId: string | null;
+  duplicateOverrideReason: string | null;
+  duplicateOverrideBy: string | null;
+  journalId: string | null;
+  approvedBy: string | null;
+  settledAt: string | null;
+  lines: SupplierInvoiceLineRow[];
+};
+
+export type InvoiceMatchRow = {
+  id: string;
+  invoiceId: string;
+  poId: string;
+  qtyOrdered: number;
+  qtyAccepted: number;
+  qtyInvoiced: number;
+  qtyTolerancePct: number;
+  priceVariancePct: number;
+  priceTolerancePct: number;
+  result: string;
+  holdReason: string | null;
+};
+
+export type ProposalItemRow = {
+  invoiceId: string;
+  amount: number;
+  discountAmount: number;
+  dueDate: string;
+  currency: string;
+};
+
+export type ExclusionRow = { invoiceId: string; reason: string };
+
+export type PaymentProposalRow = {
+  id: string;
+  bankAccount: string;
+  status: string;
+  preparedBy: string;
+  createdAt: string;
+  approvedBy: string | null;
+  approvedAt: string | null;
+  emergencyReason: string | null;
+  items: ProposalItemRow[];
+  exclusions: ExclusionRow[];
+};
+
+export type PaymentInstructionRow = {
+  id: string;
+  proposalId: string;
+  invoiceId: string;
+  amount: number;
+  currency: string;
+  externalRef: string;
+  status: string;
+  providerReason: string | null;
+  emergency: boolean;
+  releasedBy: string;
+  releasedAt: string;
+};
+
+export type PaymentExceptionRow = {
+  id: string;
+  instructionId: string;
+  proposalId: string;
+  invoiceId: string;
+  amount: number;
+  providerReason: string;
+};
+
+export type SupplierAdjustmentRow = {
+  id: string;
+  invoiceId: string;
+  kind: string;
+  amount: number;
+  taxAmount: number;
+  appliedAmount: number;
+  unappliedAmount: number;
+  reason: string;
+  taxTreatmentOverride: string | null;
+  status: string;
+  journalId: string | null;
+  approvedBy: string | null;
+};
+
+export function fetchSupplierInvoices(token: string) {
+  return apiFetch<SupplierInvoiceRow[]>("/api/v1/supplier-invoices", { token });
+}
+
+export function fetchSupplierInvoice(token: string, id: string) {
+  return apiFetch<SupplierInvoiceRow>(`/api/v1/supplier-invoices/${encodeURIComponent(id)}`, { token });
+}
+
+export function captureSupplierInvoice(
+  token: string,
+  body: {
+    supplierId: string;
+    supplierDocumentNo: string;
+    invoiceDate: string;
+    dueDate?: string;
+    currency: string;
+    lines: { itemSku: string; description: string; qty: number; unitPrice: number; accountCode: string }[];
+    poId?: string;
+    taxCountry?: string;
+    taxFacts?: Record<string, string>;
+  },
+) {
+  // Idem-Key on capture creates (brief §2): a retried click replays, never double-captures
+  return apiFetch<SupplierInvoiceRow>("/api/v1/supplier-invoices", {
+    method: "POST",
+    body,
+    token,
+    headers: { "Idempotency-Key": crypto.randomUUID() },
+  });
+}
+
+// review fix I-3: read the stored two-way match (404 when not matched yet)
+export function fetchSupplierInvoiceMatch(token: string, id: string) {
+  return apiFetch<InvoiceMatchRow>(`/api/v1/supplier-invoices/${encodeURIComponent(id)}/matches`, { token });
+}
+
+export function matchSupplierInvoice(token: string, id: string, body: { qtyTolerancePct?: number; priceTolerancePct?: number }) {
+  return apiFetch<InvoiceMatchRow>(`/api/v1/supplier-invoices/${encodeURIComponent(id)}/matches`, {
+    method: "POST",
+    body,
+    token,
+  });
+}
+
+export function approveSupplierInvoice(token: string, id: string) {
+  return apiFetch<SupplierInvoiceRow>(`/api/v1/supplier-invoices/${encodeURIComponent(id)}/approvals`, {
+    method: "POST",
+    body: {},
+    token,
+  });
+}
+
+export function overrideDuplicateInvoice(token: string, id: string, body: { reason: string }) {
+  return apiFetch<SupplierInvoiceRow>(`/api/v1/supplier-invoices/${encodeURIComponent(id)}/duplicate-overrides`, {
+    method: "POST",
+    body,
+    token,
+  });
+}
+
+export function fetchPaymentProposals(token: string) {
+  return apiFetch<PaymentProposalRow[]>("/api/v1/payment-proposals", { token });
+}
+
+export function fetchPaymentProposal(token: string, id: string) {
+  return apiFetch<PaymentProposalRow>(`/api/v1/payment-proposals/${encodeURIComponent(id)}`, { token });
+}
+
+export function createPaymentProposal(token: string, body: { bankAccount: string; asOf?: string }) {
+  return apiFetch<PaymentProposalRow>("/api/v1/payment-proposals", {
+    method: "POST",
+    body,
+    token,
+    headers: { "Idempotency-Key": crypto.randomUUID() },
+  });
+}
+
+export function amendPaymentProposal(
+  token: string,
+  id: string,
+  body: { bankAccount?: string; addItemInvoiceId?: string; removeInvoiceId?: string },
+) {
+  return apiFetch<PaymentProposalRow>(`/api/v1/payment-proposals/${encodeURIComponent(id)}/amendments`, {
+    method: "POST",
+    body,
+    token,
+  });
+}
+
+export function revalidatePaymentProposal(token: string, id: string) {
+  return apiFetch<PaymentProposalRow>(`/api/v1/payment-proposals/${encodeURIComponent(id)}/revalidations`, {
+    method: "POST",
+    body: {},
+    token,
+  });
+}
+
+export function approvePaymentProposal(token: string, id: string) {
+  return apiFetch<PaymentProposalRow>(`/api/v1/payment-proposals/${encodeURIComponent(id)}/approvals`, {
+    method: "POST",
+    body: {},
+    token,
+  });
+}
+
+export function releasePaymentProposal(
+  token: string,
+  id: string,
+  body: { providerOutcome?: string; emergency?: boolean; reason?: string },
+) {
+  return apiFetch<PaymentProposalRow & { instructions: PaymentInstructionRow[]; exceptions: PaymentExceptionRow[] }>(
+    `/api/v1/payment-proposals/${encodeURIComponent(id)}/releases`,
+    // 025 AC1: the idempotency key makes a retried release return the SAME instructions/reference
+    { method: "POST", body, token, headers: { "Idempotency-Key": crypto.randomUUID() } },
+  );
+}
+
+export function fetchPaymentInstructions(token: string) {
+  return apiFetch<PaymentInstructionRow[]>("/api/v1/payment-instructions", { token });
+}
+
+export function fetchPaymentReconciliationExceptions(token: string) {
+  return apiFetch<PaymentExceptionRow[]>("/api/v1/payment-reconciliation-exceptions", { token });
+}
+
+export function fetchSupplierAdjustments(token: string) {
+  return apiFetch<SupplierAdjustmentRow[]>("/api/v1/supplier-adjustments", { token });
+}
+
+export function createSupplierAdjustment(
+  token: string,
+  body: { invoiceId: string; kind: string; amount: number; reason: string; taxTreatmentOverride?: string },
+) {
+  return apiFetch<SupplierAdjustmentRow>("/api/v1/supplier-adjustments", {
+    method: "POST",
+    body,
+    token,
+    headers: { "Idempotency-Key": crypto.randomUUID() },
+  });
+}
+
+export function approveSupplierAdjustment(token: string, id: string) {
+  return apiFetch<SupplierAdjustmentRow>(`/api/v1/supplier-adjustments/${encodeURIComponent(id)}/approvals`, {
+    method: "POST",
+    body: {},
+    token,
+  });
+}
+
+// --- FINANCE-deep P4 — AR close (028/029/030/018/012) -------------------------
+
+export type CreditNoteRow = {
+  id: string;
+  invoiceId: string;
+  reason: string;
+  subTotal: number;
+  taxTotal: number;
+  total: number;
+  currency: string;
+  status: string;
+  journalId: string | null;
+  signedImpact: number;
+  createdBy: string;
+  createdAt: string;
+};
+
+export type CancellationRow = {
+  id: string;
+  invoiceId: string;
+  reason: string;
+  total: number;
+  currency: string;
+  journalId: string;
+  signedImpact: number;
+  cancelledBy: string;
+  createdAt: string;
+};
+
+export type CorrectionHistory = {
+  invoiceId: string;
+  creditNotes: CreditNoteRow[];
+  cancellations: CancellationRow[];
+};
+
+export type UnappliedCashRow = {
+  id: string;
+  customerId: string | null;
+  bankRef: string;
+  amount: number;
+  currency: string;
+  valueDate: string;
+  channel: string;
+  applied: number;
+  unapplied: number;
+};
+
+export type ReceiptAllocationRow = {
+  id: string;
+  kind: string;
+  receiptCandidateId: string;
+  invoiceId: string | null;
+  targetRef: string | null;
+  amount: number;
+  currency: string;
+  amountSettled: number | null;
+  settledCurrency: string | null;
+  rateUsed: number | null;
+  exchangeDifference: number | null;
+  reason: string;
+  status: string;
+  preparedBy: string;
+  approvedBy: string | null;
+  journalId: string | null;
+  createdAt: string;
+};
+
+export type ReconCurrencyTotal = { currency: string; debit: number; credit: number };
+
+export type GlReconBatch = {
+  id: string;
+  subledger: string;
+  controlAccount: string;
+  periodId: string;
+  status: string;
+  exceptionCount: number;
+  subledgerTotals: ReconCurrencyTotal[];
+  glTotals: ReconCurrencyTotal[];
+  preparedBy: string;
+  createdAt: string;
+  reconciledBy: string | null;
+  reconciledAt: string | null;
+};
+
+export type GlReconExceptionRow = {
+  id: string;
+  kind: string;
+  sourceId: string;
+  amount: number;
+  currency: string;
+  note: string;
+};
+
+export type GlReconDetail = { batch: GlReconBatch; exceptions: GlReconExceptionRow[] };
+
+export type RecurringTemplateRow = {
+  id: string;
+  name: string;
+  memo: string;
+  startPeriod: string;
+  version: number;
+  status: string;
+  createdBy: string;
+  approvedBy: string | null;
+};
+
+export type GenerationRow = {
+  id: string;
+  templateId: string;
+  templateVersion: number;
+  periodKey: string;
+  scheduledDate: string;
+  status: string;
+  journalId: string | null;
+  note: string | null;
+};
+
+export type GenerationResult = {
+  templateId: string;
+  templateVersion: number;
+  createdDrafts: number;
+  held: number;
+  skipped: number;
+  generations: GenerationRow[];
+};
+
+export type JournalLineInputRow = { accountCode: string; accountName: string; debit: number; credit: number };
+
+export type InvoiceRow = {
+  id: string;
+  customerId: string;
+  status: string;
+  currency: string;
+  invoiceDate: string;
+  total: number;
+};
+
+export function fetchInvoicesForAr(token: string, customerId?: string) {
+  const qs = customerId ? `?customerId=${encodeURIComponent(customerId)}` : "";
+  return apiFetch<InvoiceRow[]>(`/api/v1/invoices${qs}`, { token });
+}
+
+export function fetchCreditNotes(token: string, invoiceId?: string) {
+  const qs = invoiceId ? `?invoiceId=${encodeURIComponent(invoiceId)}` : "";
+  return apiFetch<CreditNoteRow[]>(`/api/v1/credit-notes${qs}`, { token });
+}
+
+export function createCreditNote(token: string, invoiceId: string, body: { reason: string; amount?: number }) {
+  return apiFetch<CreditNoteRow>(`/api/v1/invoices/${encodeURIComponent(invoiceId)}/credit-notes`, {
+    method: "POST",
+    body,
+    token,
+  });
+}
+
+export function approveCreditNote(token: string, invoiceId: string, noteId: string) {
+  return apiFetch<CreditNoteRow>(
+    `/api/v1/invoices/${encodeURIComponent(invoiceId)}/credit-notes/${encodeURIComponent(noteId)}/approvals`,
+    { method: "POST", body: {}, token },
+  );
+}
+
+export function cancelInvoice(token: string, invoiceId: string, body: { reason: string }) {
+  return apiFetch<CancellationRow>(`/api/v1/invoices/${encodeURIComponent(invoiceId)}/cancellations`, {
+    method: "POST",
+    body,
+    token,
+  });
+}
+
+export function fetchUnappliedCash(token: string) {
+  return apiFetch<UnappliedCashRow[]>("/api/v1/receipt-candidates/unapplied", { token });
+}
+
+export function fetchAllocationLedger(token: string, receiptId: string) {
+  return apiFetch<ReceiptAllocationRow[]>(
+    `/api/v1/receipt-candidates/${encodeURIComponent(receiptId)}/allocations`,
+    { token },
+  );
+}
+
+export function createAllocation(
+  token: string,
+  receiptId: string,
+  body: { invoiceId: string; amount?: number; reason?: string },
+) {
+  return apiFetch<ReceiptAllocationRow>(
+    `/api/v1/receipt-candidates/${encodeURIComponent(receiptId)}/allocations`,
+    { method: "POST", body, token },
+  );
+}
+
+export function approveAllocation(token: string, receiptId: string, allocationId: string) {
+  return apiFetch<ReceiptAllocationRow>(
+    `/api/v1/receipt-candidates/${encodeURIComponent(receiptId)}/allocations/${encodeURIComponent(allocationId)}/approvals`,
+    { method: "POST", body: {}, token },
+  );
+}
+
+export function createApplication(token: string, receiptId: string, body: { reason: string; amount?: number }) {
+  return apiFetch<ReceiptAllocationRow>(
+    `/api/v1/receipt-candidates/${encodeURIComponent(receiptId)}/applications`,
+    { method: "POST", body, token },
+  );
+}
+
+export function approveApplication(token: string, receiptId: string, applicationId: string) {
+  return apiFetch<ReceiptAllocationRow>(
+    `/api/v1/receipt-candidates/${encodeURIComponent(receiptId)}/applications/${encodeURIComponent(applicationId)}/approvals`,
+    { method: "POST", body: {}, token },
+  );
+}
+
+export function createRefund(token: string, receiptId: string, body: { reason: string; amount?: number }) {
+  return apiFetch<ReceiptAllocationRow>(
+    `/api/v1/receipt-candidates/${encodeURIComponent(receiptId)}/refunds`,
+    { method: "POST", body, token },
+  );
+}
+
+export function approveRefund(token: string, receiptId: string, refundId: string) {
+  return apiFetch<ReceiptAllocationRow>(
+    `/api/v1/receipt-candidates/${encodeURIComponent(receiptId)}/refunds/${encodeURIComponent(refundId)}/approvals`,
+    { method: "POST", body: {}, token },
+  );
+}
+
+export function fetchGlReconciliations(token: string) {
+  return apiFetch<GlReconBatch[]>("/api/v1/gl-reconciliations", { token });
+}
+
+export function fetchGlReconciliation(token: string, batchId: string) {
+  return apiFetch<GlReconDetail>(`/api/v1/gl-reconciliations/${encodeURIComponent(batchId)}`, { token });
+}
+
+export function createGlReconciliation(
+  token: string,
+  body: { subledger: string; controlAccount: string; periodId: string },
+) {
+  return apiFetch<GlReconBatch>("/api/v1/gl-reconciliations", { method: "POST", body, token });
+}
+
+export function markGlReconciled(token: string, batchId: string) {
+  return apiFetch<GlReconBatch>(`/api/v1/gl-reconciliations/${encodeURIComponent(batchId)}/mark-reconciled`, {
+    method: "POST",
+    body: {},
+    token,
+  });
+}
+
+export function fetchRecurringTemplates(token: string) {
+  return apiFetch<RecurringTemplateRow[]>("/api/v1/recurring-journal-templates", { token });
+}
+
+export function fetchRecurringGenerations(token: string, templateId: string) {
+  return apiFetch<GenerationRow[]>(
+    `/api/v1/recurring-journal-templates/${encodeURIComponent(templateId)}/generations`,
+    { token },
+  );
+}
+
+export function createRecurringTemplate(
+  token: string,
+  body: { name: string; memo: string; lines: JournalLineInputRow[]; startPeriod: string },
+) {
+  return apiFetch<RecurringTemplateRow>("/api/v1/recurring-journal-templates", { method: "POST", body, token });
+}
+
+export function approveRecurringTemplate(token: string, templateId: string) {
+  return apiFetch<RecurringTemplateRow>(
+    `/api/v1/recurring-journal-templates/${encodeURIComponent(templateId)}/approvals`,
+    { method: "POST", body: {}, token },
+  );
+}
+
+export function generateRecurring(token: string, templateId: string, periods: string[]) {
+  return apiFetch<GenerationResult>(
+    `/api/v1/recurring-journal-templates/${encodeURIComponent(templateId)}/generations`,
+    { method: "POST", body: { periods }, token },
+  );
+}
+
+export function createJournal(token: string, body: { memo: string; lines: JournalLineInputRow[]; date?: string }) {
+  return apiFetch<{ id: string }>("/api/v1/journals", { method: "POST", body, token });
+}
+
+export function approveJournal(token: string, journalId: string) {
+  return apiFetch<unknown>(`/api/v1/journals/${encodeURIComponent(journalId)}/approvals`, {
+    method: "POST",
+    body: {},
+    token,
+  });
+}
