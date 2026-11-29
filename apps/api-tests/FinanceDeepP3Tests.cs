@@ -913,4 +913,69 @@ public class FinanceDeepP3Tests : IClassFixture<TestApiFactory>
             Assert.True(db.OutboxMessages.Any(o => o.Type == "finance.payment.emergency_release"),
                 "the emergency release must emit finance.payment.emergency_release for post-event review.");
     }
+
+    // Fix round 2: a credit/debit adjustment approved between batch approval and release makes
+    // the stored item amounts stale. The release must re-derive every payable from the live
+    // invoice and, on a difference, FAIL — never silently pay a different amount (023's
+    // amendment-invalidation semantics: the proposal must be revalidated).
+    [Fact]
+    public async Task Release_Fails_When_An_Approved_Adjustment_Made_The_Batch_Stale()
+    {
+        var (periodId, date) = await CreatePeriod(107, "ral");
+        PlantSetting("finance.payment_approval_limit", "100000");
+        var supplier = await CreateSupplier("ral");
+        var invId = await CreateApprovedPayable(supplier, "DOC-P3-RA1", date, 80m);
+        var proposalId = await CreateApprovedProposal("ral", "BANK-P3-RA", date.AddDays(31));
+        Assert.Equal(HttpStatusCode.OK,
+            (await PostAsync($"/api/v1/payment-proposals/{proposalId}/approvals", new { }, Admin)).StatusCode);
+
+        // the adjustment lands AFTER the batch was approved: payable drops 80 -> 60
+        var credit = await PostAsync("/api/v1/supplier-adjustments",
+            new { invoiceId = invId, kind = "Credit", amount = 20m, reason = "post-approval price fix",
+                taxTreatmentOverride = (string?)null }, Fin);
+        Assert.Equal(HttpStatusCode.Created, credit.StatusCode);
+        var creditId = (await Json(credit)).GetProperty("data").GetProperty("id").GetString()!;
+        Assert.Equal(HttpStatusCode.OK,
+            (await PostAsync($"/api/v1/supplier-adjustments/{creditId}/approvals", new { }, Admin)).StatusCode);
+
+        var release = await PostAsync($"/api/v1/payment-proposals/{proposalId}/releases",
+            new { providerOutcome = "Settled" }, Admin, idempotencyKey: "P3-RA-1");
+        Assert.Equal(HttpStatusCode.Conflict, release.StatusCode);
+        var body = await Json(release);
+        Assert.Equal("PAYMENT_PROPOSAL_STATE_ERROR", body.GetProperty("error").GetProperty("code").GetString());
+        var message = body.GetProperty("error").GetProperty("message").GetString();
+        Assert.Contains(invId, message);
+        Assert.Contains("revalidat", message, StringComparison.OrdinalIgnoreCase);
+
+        // fail-safe: nothing settled, no instructions written for the refused batch
+        var stored = await GetAsync($"/api/v1/supplier-invoices/{invId}", Fin);
+        Assert.Equal("Approved", stored.GetProperty("data").GetProperty("status").GetString());
+        var board = await GetAsync("/api/v1/payment-instructions", Fin);
+        Assert.DoesNotContain(board.GetProperty("data").EnumerateArray(),
+            i => i.GetProperty("proposalId").GetString() == proposalId);
+    }
+
+    // the no-adjustment happy path still releases unchanged — the re-derivation must not
+    // disturb a batch whose stored amounts are still exact.
+    [Fact]
+    public async Task Release_Without_Adjustments_Still_Settles_The_Batch()
+    {
+        var (periodId, date) = await CreatePeriod(108, "rlh");
+        PlantSetting("finance.payment_approval_limit", "100000");
+        var supplier = await CreateSupplier("rlh");
+        var invId = await CreateApprovedPayable(supplier, "DOC-P3-RH1", date, 45m);
+        var proposalId = await CreateApprovedProposal("rlh", "BANK-P3-RH", date.AddDays(31));
+        Assert.Equal(HttpStatusCode.OK,
+            (await PostAsync($"/api/v1/payment-proposals/{proposalId}/approvals", new { }, Admin)).StatusCode);
+
+        var release = await PostAsync($"/api/v1/payment-proposals/{proposalId}/releases",
+            new { providerOutcome = "Settled" }, Admin, idempotencyKey: "P3-RH-1");
+        Assert.Equal(HttpStatusCode.OK, release.StatusCode);
+        var body = (await Json(release)).GetProperty("data");
+        Assert.Equal("Released", body.GetProperty("status").GetString());
+        Assert.Contains(body.GetProperty("instructions").EnumerateArray(),
+            i => i.GetProperty("invoiceId").GetString() == invId);
+        var settled = await GetAsync($"/api/v1/supplier-invoices/{invId}", Fin);
+        Assert.Equal("Settled", settled.GetProperty("data").GetProperty("status").GetString());
+    }
 }

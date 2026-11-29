@@ -958,4 +958,49 @@ public class FinanceDeepP4Tests : IClassFixture<TestApiFactory>
         var issued = await PostAsync($"/api/v1/invoices/INV-P4-AZ-1/credit-notes/{noteId}/approvals", new { }, Admin);
         Assert.Equal(HttpStatusCode.OK, issued.StatusCode);
     }
+
+    // Fix round 2: a refund's cash-out journal posts at TODAY (the approval is the money moment),
+    // so the period guard must check the posting date — not the receipt's value date. A receipt
+    // valued inside an open far-future month must not land its bank leg inside a closed current
+    // month; the approval is refused and nothing is written.
+    [Fact]
+    public async Task Refund_Approval_Guards_The_Posting_Period_Not_The_Value_Date()
+    {
+        var (periodId, date, monthKey) = await CreatePeriod(113, "rfg");
+        await PlantReceipt("RCP-P4-RFG-1", "C-P4-RFG", 200m, "BDT", date);
+        var refund = await PostAsync("/api/v1/receipt-candidates/RCP-P4-RFG-1/refunds",
+            new { reason = "payer returned the funds", amount = 50m }, Fin);
+        Assert.Equal(HttpStatusCode.Created, refund.StatusCode);
+        var refundId = (await Json(refund)).GetProperty("data").GetProperty("id").GetString()!;
+
+        // close the period covering TODAY — where the approval journal actually posts
+        var periods = await GetAsync("/api/v1/fiscal-periods", Fin);
+        var currentId = periods.GetProperty("data").EnumerateArray()
+            .Single(p => p.GetProperty("status").GetString() == "Open"
+                && DateOnly.Parse(p.GetProperty("startDate").GetString()!) <= Today
+                && DateOnly.Parse(p.GetProperty("endDate").GetString()!) >= Today)
+            .GetProperty("id").GetString()!;
+        Assert.Equal(HttpStatusCode.OK,
+            (await PostAsync($"/api/v1/fiscal-periods/{currentId}/close",
+                new { waiveBlockers = true, reason = "refund guard probe" }, Admin)).StatusCode);
+        try
+        {
+            var denied = await PostAsync($"/api/v1/receipt-candidates/RCP-P4-RFG-1/refunds/{refundId}/approvals",
+                new { }, Admin);
+            Assert.Equal(HttpStatusCode.Conflict, denied.StatusCode);
+            Assert.Equal("PERIOD_LOCKED",
+                (await Json(denied)).GetProperty("error").GetProperty("code").GetString());
+
+            // nothing half-committed: the refund allocation stays Pending, retryable after reopen
+            var ledger = await GetAsync("/api/v1/receipt-candidates/RCP-P4-RFG-1/allocations", Fin);
+            Assert.Equal("Pending", ledger.GetProperty("data").EnumerateArray()
+                .Single(a => a.GetProperty("id").GetString() == refundId).GetProperty("status").GetString());
+        }
+        finally
+        {
+            Assert.Equal(HttpStatusCode.OK,
+                (await PostAsync($"/api/v1/fiscal-periods/{currentId}/reopen",
+                    new { reason = "restore after refund guard probe" }, Admin)).StatusCode);
+        }
+    }
 }
