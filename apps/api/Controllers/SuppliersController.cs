@@ -6,7 +6,7 @@ namespace Erp.Api.Controllers;
 
 [ApiController]
 [Route("api/v1/suppliers")]
-public sealed class SuppliersController(ISupplierService suppliers, ISupplierQualificationService qualification) : ControllerBase
+public sealed class SuppliersController(ISupplierService suppliers, ISupplierQualificationService qualification, IApInvoiceService tax) : ControllerBase
 {
     [HttpGet]
     public IResult List() => Envelope.Ok<object>(suppliers.List());
@@ -70,5 +70,27 @@ public sealed class SuppliersController(ISupplierService suppliers, ISupplierQua
         if (!u.Has("suppliers:write")) return (Envelope.FailBody("FORBIDDEN", "suppliers:write permission required."), 403);
         var (data, code, message) = suppliers.AddGate(u, id, request);
         return code is null ? (Envelope.OkBody(data!), 201) : (Envelope.FailBody(code, message!), ErrorStatus.StatusFor(code));
+    });
+
+    // -------- FINANCE-deep P3 (ERP-FINANCE-019) — additive FINANCE subroutes on the PROC-owned
+    // supplier file: effective-dated tax registrations and the tax-controlled activation gate.
+    // Registration writes gate ap:write (maker), activation gates ap:approve (tax-control gate).
+
+    [HttpPost("{id}/tax-registrations")]
+    public IResult RegisterTax(string id, SupplierTaxRegistrationRequest request) => Idem.Wrap(HttpContext, request, () =>
+    {
+        var u = CurrentUser.From(HttpContext);
+        if (!u.Has("ap:write")) return (Envelope.FailBody("FORBIDDEN", "ap:write permission required."), 403);
+        var (registration, code, message) = tax.RegisterTax(u, id, request);
+        return code is null ? (Envelope.OkBody(registration!), 201) : (Envelope.FailBody(code, message!), ErrorStatus.StatusFor(code));
+    });
+
+    [HttpPost("{id}/tax-activations")]
+    public IResult ActivateTax(string id) => Idem.Wrap(HttpContext, payload: null, () =>
+    {
+        var u = CurrentUser.From(HttpContext);
+        if (!u.Has("ap:approve")) return (Envelope.FailBody("FORBIDDEN", "ap:approve permission required."), 403);
+        var (supplier, code, message) = tax.ActivateTax(u, id);
+        return code is null ? (Envelope.OkBody(supplier!), 200) : (Envelope.FailBody(code, message!), ErrorStatus.StatusFor(code));
     });
 }

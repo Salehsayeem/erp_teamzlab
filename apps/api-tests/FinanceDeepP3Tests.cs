@@ -168,10 +168,15 @@ public class FinanceDeepP3Tests : IClassFixture<TestApiFactory>
         return (await Json(res)).GetProperty("data").GetProperty("id").GetString()!;
     }
 
-    private async Task PlantSetting(string key, string value)
+    // upsert: the per-class database is shared by all tests, so each test pins its own limit
+    private void PlantSetting(string key, string value)
     {
         var options = new DbContextOptionsBuilder<ErpDbContext>().UseNpgsql(_factory.ConnectionString).Options;
         using var db = new ErpDbContext(options);
+        var existing = db.FinanceSettings
+            .Where(s => s.TenantId == "T-001" && s.LegalEntityId == "LE-001" && s.Key == key)
+            .ToList();
+        db.RemoveRange(existing);
         db.FinanceSettings.Add(new Erp.Api.FinanceSetting($"FS-P3-{key}", "T-001", "LE-001", key, value,
             null, Admin, DateTimeOffset.UtcNow));
         db.SaveChanges();
@@ -339,9 +344,9 @@ public class FinanceDeepP3Tests : IClassFixture<TestApiFactory>
     public async Task Approval_Posts_Balanced_Journal_With_Control_Lines_Behind_Period_Guard()
     {
         var (periodId, date) = await CreatePeriod(101, "apj");
+        await CreateTaxCode("VAT-P3A", 10m, "Standard", recoverable: true, Today.AddYears(-1));
         await CreateJurisdiction("JP3A", "QP");
         await CreateProfile("JP3A", "VAT-P3A");
-        await CreateTaxCode("VAT-P3A", 10m, "Standard", recoverable: true, Today.AddYears(-1));
         var supplier = await CreateSupplier("apj");
 
         var inv = await Capture(supplier, "DOC-P3-J1", date,
@@ -460,8 +465,8 @@ public class FinanceDeepP3Tests : IClassFixture<TestApiFactory>
         var proposal = (await Json(created)).GetProperty("data");
         var proposalId = proposal.GetProperty("id").GetString()!;
         var items = proposal.GetProperty("items").EnumerateArray().ToList();
-        Assert.Equal(2, items.Count);
-        // each due payable included EXACTLY once (023 AC1)
+        // each due payable included EXACTLY once (023 AC1) — the per-class database may carry
+        // payables from earlier tests, so this pins OUR two without pinning the total
         Assert.Equal(1, items.Count(i => i.GetProperty("invoiceId").GetString() == inv1));
         Assert.Equal(1, items.Count(i => i.GetProperty("invoiceId").GetString() == inv2));
 
@@ -484,18 +489,23 @@ public class FinanceDeepP3Tests : IClassFixture<TestApiFactory>
         Assert.Equal(HttpStatusCode.OK, amend.StatusCode);
         Assert.Equal("Invalidated", (await Json(amend)).GetProperty("data").GetProperty("status").GetString());
 
-        // release still blocked until the batch is re-approved
+        // release still refused until the batch is re-approved: the reset state is Invalidated,
+        // which blocks release as a state conflict (not a limit conflict)
         var blocked = await PostAsync($"/api/v1/payment-proposals/{proposalId}/releases",
             new { providerOutcome = (string?)null }, Admin);
         Assert.Equal(HttpStatusCode.Conflict, blocked.StatusCode);
-        Assert.Equal("PAYMENT_RELEASE_BLOCKED", (await Json(blocked)).GetProperty("error").GetProperty("code").GetString());
+        Assert.Equal("PAYMENT_PROPOSAL_STATE_ERROR", (await Json(blocked)).GetProperty("error").GetProperty("code").GetString());
 
         // revalidation re-derives the proposal (the remaining item is still payable) → Proposed
         var revalidated = await PostAsync($"/api/v1/payment-proposals/{proposalId}/revalidations", new { }, Fin);
         Assert.Equal(HttpStatusCode.OK, revalidated.StatusCode);
         var rebody = (await Json(revalidated)).GetProperty("data");
         Assert.Equal("Proposed", rebody.GetProperty("status").GetString());
-        Assert.Single(rebody.GetProperty("items").EnumerateArray());
+        // the removed invoice is gone; inv1 (still payable) survives exactly once
+        Assert.Equal(1, rebody.GetProperty("items").EnumerateArray()
+            .Count(i => i.GetProperty("invoiceId").GetString() == inv1));
+        Assert.DoesNotContain(rebody.GetProperty("items").EnumerateArray(),
+            i => i.GetProperty("invoiceId").GetString() == inv2);
         // the removed invoice comes back as an exclusion with a reason (023 AC1)
         Assert.Contains(rebody.GetProperty("exclusions").EnumerateArray(),
             e => e.GetProperty("invoiceId").GetString() == inv2);
@@ -533,7 +543,8 @@ public class FinanceDeepP3Tests : IClassFixture<TestApiFactory>
         Assert.Equal(HttpStatusCode.OK, first.StatusCode);
         var firstBody = await Json(first);
         Assert.Equal("Released", firstBody.GetProperty("data").GetProperty("status").GetString());
-        var instruction = firstBody.GetProperty("data").GetProperty("instructions").EnumerateArray().Single();
+        var instruction = firstBody.GetProperty("data").GetProperty("instructions").EnumerateArray()
+            .Single(i => i.GetProperty("invoiceId").GetString() == invId);
         Assert.Equal("Rejected", instruction.GetProperty("status").GetString());
         Assert.False(string.IsNullOrWhiteSpace(instruction.GetProperty("externalRef").GetString()));
         Assert.Contains("Rejected", instruction.GetProperty("providerReason").GetString());
@@ -554,7 +565,7 @@ public class FinanceDeepP3Tests : IClassFixture<TestApiFactory>
         Assert.Equal(HttpStatusCode.OK, retry.StatusCode);
         var retryBody = await Json(retry);
         Assert.Equal(externalRef, retryBody.GetProperty("data").GetProperty("instructions").EnumerateArray()
-            .Single().GetProperty("externalRef").GetString());
+            .Single(i => i.GetProperty("invoiceId").GetString() == invId).GetProperty("externalRef").GetString());
         var all = await GetAsync("/api/v1/payment-instructions", Fin);
         Assert.Single(all.GetProperty("data").EnumerateArray()
             .Where(i => i.GetProperty("proposalId").GetString() == proposalId));
@@ -575,7 +586,7 @@ public class FinanceDeepP3Tests : IClassFixture<TestApiFactory>
         Assert.Equal("Settled", settled.GetProperty("data").GetProperty("status").GetString());
         var settledBody = (await Json(ok)).GetProperty("data");
         Assert.Equal("Settled", settledBody.GetProperty("instructions").EnumerateArray()
-            .Single().GetProperty("status").GetString());
+            .Single(i => i.GetProperty("invoiceId").GetString() == inv2).GetProperty("status").GetString());
     }
 
     // 025 edge — an UNKNOWN provider outcome stays pending investigation: the instruction keeps
@@ -596,7 +607,7 @@ public class FinanceDeepP3Tests : IClassFixture<TestApiFactory>
         var body = (await Json(res)).GetProperty("data");
         Assert.Equal("Released", body.GetProperty("status").GetString());
         Assert.Equal("Unknown", body.GetProperty("instructions").EnumerateArray()
-            .Single().GetProperty("status").GetString());
+            .Single(i => i.GetProperty("invoiceId").GetString() == invId).GetProperty("status").GetString());
 
         // the payable is NOT marked settled by an unknown outcome
         var stored = await GetAsync($"/api/v1/supplier-invoices/{invId}", Fin);
@@ -699,9 +710,9 @@ public class FinanceDeepP3Tests : IClassFixture<TestApiFactory>
     public async Task Tax_Registration_Gates_Activation_And_Capture_Resolves_By_Tax_Point()
     {
         var (periodId, date) = await CreatePeriod(107, "reg");
+        await CreateTaxCode("VAT-P3B", 7.5m, "Standard", recoverable: true, Today.AddYears(-1));
         await CreateJurisdiction("JP3B", "QR", facts: new[] { "registration" });
         await CreateProfile("JP3B", "VAT-P3B");
-        await CreateTaxCode("VAT-P3B", 7.5m, "Standard", recoverable: true, Today.AddYears(-1));
         var supplier = await CreateSupplier("reg");
 
         // AC1: no registration at all → activation blocked

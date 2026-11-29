@@ -9,13 +9,13 @@ public interface IApInvoiceService
 {
     object List();
     object? Find(string invoiceId);
-    (SupplierInvoice? invoice, string? code, string? message) Capture(CurrentUser user, CaptureSupplierInvoiceRequest request);
-    (object? match, string? code, string? message) Match(CurrentUser user, string invoiceId);
+    (SupplierInvoice? invoice, string? priorInvoiceId, string? code, string? message) Capture(CurrentUser user, CaptureSupplierInvoiceRequest request);
+    (object? match, string? code, string? message) Match(CurrentUser user, string invoiceId, MatchSupplierInvoiceRequest request);
     (object? approved, string? code, string? message) Approve(CurrentUser user, string invoiceId);
-    (object? invoice, string? code, string? message) OverrideDuplicate(CurrentUser user, string invoiceId, DuplicateOverrideRequest request);
+    (SupplierInvoice? invoice, string? code, string? message) OverrideDuplicate(CurrentUser user, string invoiceId, DuplicateOverrideRequest request);
 
     // 019 — supplier tax registration + activation gate (PROC-owned file, additive subroutes)
-    (object? registration, string? code, string? message) RegisterTax(CurrentUser user, string supplierId, SupplierTaxRegistrationRequest request);
+    (SupplierTaxRegistration? registration, string? code, string? message) RegisterTax(CurrentUser user, string supplierId, SupplierTaxRegistrationRequest request);
     (object? supplier, string? code, string? message) ActivateTax(CurrentUser user, string supplierId);
 }
 
@@ -27,7 +27,7 @@ public interface IPaymentProposalService
     (object? proposal, string? code, string? message) Amend(CurrentUser user, string proposalId, AmendPaymentProposalRequest request);
     (object? proposal, string? code, string? message) Revalidate(CurrentUser user, string proposalId);
     (object? proposal, string? code, string? message) Approve(CurrentUser user, string proposalId);
-    (object? release, string? code, string? message) Release(CurrentUser user, string proposalId, ReleasePaymentProposalRequest request, bool emergency, string? emergencyReason);
+    (object? release, string? code, string? message) Release(CurrentUser user, string proposalId, ReleasePaymentProposalRequest request);
     object ListInstructions();
     object ListExceptions();
 }

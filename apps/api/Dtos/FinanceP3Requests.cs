@@ -13,6 +13,9 @@ public record CaptureSupplierInvoiceRequest(string SupplierId, string SupplierDo
 
 public record ApInvoiceLineInput(string ItemSku, string Description, decimal Qty, decimal UnitPrice, string AccountCode);
 
+// 020/Q-F2: two-way match tolerances — configurable per call, house defaults qty 5% / price 2%
+public record MatchSupplierInvoiceRequest(decimal? QtyTolerancePct = null, decimal? PriceTolerancePct = null);
+
 // 022: override keeps the duplicate warning (never deleted) and records reason + approver.
 public record DuplicateOverrideRequest(string Reason);
 
@@ -21,11 +24,10 @@ public record CreatePaymentProposalRequest(string BankAccount, DateOnly? AsOf = 
 public record AmendPaymentProposalRequest(string? BankAccount = null, string? AddItemInvoiceId = null, string? RemoveInvoiceId = null);
 
 // 025/Q-F4: the provider stub resolves the outcome from this hint when present (screening-
-// adapter pattern — real integration swaps the adapter, the state machine stays)
-public record ReleasePaymentProposalRequest(string? ProviderOutcome = null);
-
-// 024: emergency override — separate permission + mandatory reason + post-review trail
-public record EmergencyReleaseRequest(string Reason);
+// adapter pattern — real integration swaps the adapter, the state machine stays).
+// 024 edge: emergency = true bypasses the above-limit approval gate under ap:override with a
+// mandatory reason — recorded on the batch + the outbox for post-event review, never silent.
+public record ReleasePaymentProposalRequest(string? ProviderOutcome = null, bool? Emergency = null, string? Reason = null);
 
 // 026: supplier credit/debit linked to its invoice; a tax-treatment override needs an
 // ap:override approver (jurisdiction-inconsistent treatment = authorized exception)
