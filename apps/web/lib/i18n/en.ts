@@ -3852,6 +3852,7 @@ export const en = {
     AP_INVOICE_ON_HOLD: "The invoice is on match hold and cannot proceed as a clean match.",
     AP_INVOICE_NOT_MATCHED: "A PO invoice must complete the two-way match before approval.",
     AP_MATCH_STATE_ERROR: "The invoice was already matched or is not in a matchable state.",
+    AP_MATCH_NOT_FOUND: "The invoice has no stored two-way match yet.",
     AP_MATCH_SOURCE_MISSING: "There are no procurement balances to match this invoice against.",
     AP_NON_PO_BLOCKED: "The entity's workflow policy blocks non-PO invoices.",
     AP_TAX_UNRESOLVED: "Tax facts are unresolved, so the invoice is blocked rather than assigned an assumed rate.",

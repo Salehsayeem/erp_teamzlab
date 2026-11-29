@@ -600,6 +600,11 @@ export function captureSupplierInvoice(
   });
 }
 
+// review fix I-3: read the stored two-way match (404 when not matched yet)
+export function fetchSupplierInvoiceMatch(token: string, id: string) {
+  return apiFetch<InvoiceMatchRow>(`/api/v1/supplier-invoices/${encodeURIComponent(id)}/matches`, { token });
+}
+
 export function matchSupplierInvoice(token: string, id: string, body: { qtyTolerancePct?: number; priceTolerancePct?: number }) {
   return apiFetch<InvoiceMatchRow>(`/api/v1/supplier-invoices/${encodeURIComponent(id)}/matches`, {
     method: "POST",

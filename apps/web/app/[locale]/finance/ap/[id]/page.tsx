@@ -7,6 +7,7 @@ import { getDictionary, isLocale, type Locale } from "@/lib/i18n";
 import {
   approveSupplierInvoice,
   fetchSupplierInvoice,
+  fetchSupplierInvoiceMatch,
   matchSupplierInvoice,
   overrideDuplicateInvoice,
   type InvoiceMatchRow,
@@ -47,6 +48,17 @@ export default function ApInvoiceDetailPage() {
     }
   }, [token, params.id]);
   useEffect(() => { void load(); }, [load]);
+
+  // review fix I-3: reload the stored two-way match so the board survives navigation
+  const invoiceId = invoice?.id ?? null;
+  const invoicePoId = invoice?.poId ?? null;
+  useEffect(() => {
+    if (!token || !invoiceId || !invoicePoId) return;
+    void (async () => {
+      const res = await fetchSupplierInvoiceMatch(token, invoiceId);
+      setMatch(res.ok ? res.data : null);
+    })();
+  }, [token, invoiceId, invoicePoId]);
 
   async function runMatch() {
     if (!token || !params.id) return;
@@ -150,6 +162,11 @@ export default function ApInvoiceDetailPage() {
             ) : (
               <p className="t-caption">{d.matchEmpty}{invoice.holdReason ? ` — ${invoice.holdReason}` : ""}</p>
             )}
+            {invoice.status === "Captured" && invoice.poId && !match ? (
+              <div style={{ marginBlockStart: 8 }}>
+                <Button loading={busy} disabled={busy} onClick={() => void runMatch()}>{d.matchButton}</Button>
+              </div>
+            ) : null}
             {invoice.status === "Captured" || invoice.status === "Matched" ? (
               <div style={{ marginBlockStart: 8 }}>
                 <Button onClick={() => setModal("approve")}>{d.approve}</Button>
