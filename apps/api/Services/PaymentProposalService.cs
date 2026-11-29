@@ -22,9 +22,13 @@ public sealed class PaymentProposalService(
     private const string ApprovalLimitKey = "finance.payment_approval_limit";
     private const decimal DefaultApprovalLimit = 100000m;
 
-    public object List() => Scoped<PaymentProposal>().OrderBy(p => p.Id).ToList();
+    // Review fix I-2: the board reads `exclusions` off every proposal row — the raw records carry
+    // no exclusions member, so list/detail return the same View shape the create/amend flows do.
+    public object List() => Scoped<PaymentProposal>().OrderBy(p => p.Id).ToList()
+        .Select(p => View(p, ExclusionsFor(p))).ToList();
 
-    public object? Find(string proposalId) => Scoped<PaymentProposal>().FirstOrDefault(p => p.Id == proposalId);
+    public object? Find(string proposalId) => Scoped<PaymentProposal>().FirstOrDefault(p => p.Id == proposalId)
+        is { } proposal ? View(proposal, ExclusionsFor(proposal)) : null;
 
     // ---------- 023: proposal build ----------
 

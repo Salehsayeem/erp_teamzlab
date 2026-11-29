@@ -9,6 +9,8 @@ public interface IApInvoiceService
 {
     object List();
     object? Find(string invoiceId);
+    // review fix I-3: the stored match must be readable — the UI reloads it after any navigation
+    object? FindMatch(string invoiceId);
     (SupplierInvoice? invoice, string? priorInvoiceId, string? code, string? message) Capture(CurrentUser user, CaptureSupplierInvoiceRequest request);
     (object? match, string? code, string? message) Match(CurrentUser user, string invoiceId, MatchSupplierInvoiceRequest request);
     (object? approved, string? code, string? message) Approve(CurrentUser user, string invoiceId);

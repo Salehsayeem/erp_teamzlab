@@ -29,6 +29,9 @@ public sealed class ApInvoiceService(
 
     public object? Find(string invoiceId) => Scoped<SupplierInvoice>().FirstOrDefault(i => i.Id == invoiceId);
 
+    // review fix I-3: read the stored two-way match so the detail board survives reloads
+    public object? FindMatch(string invoiceId) => Scoped<InvoiceMatch>().FirstOrDefault(m => m.InvoiceId == invoiceId);
+
     // ---------- 020/021/022: capture ----------
 
     public (SupplierInvoice? invoice, string? priorInvoiceId, string? code, string? message) Capture(
@@ -222,15 +225,18 @@ public sealed class ApInvoiceService(
                 $"currency: PO {po.Id} is {po.Currency} but invoice {invoice.Id} is {invoiceCurrency} — currency-blind matching is closed (Q-F3).",
                 invoiced, ordered, accepted, 0m);
 
-        // qty tolerance: |invoiced − accepted| inside tolerance, and never above ordered+tolerance
-        if (accepted > 0)
-        {
-            var qtyVariance = Math.Abs(invoiced - accepted) / accepted * 100m;
-            if (qtyVariance > qtyTolerance || invoiced > ordered * (1 + qtyTolerance / 100m))
-                return (InvoiceMatchResult.OnHold,
-                    $"qty: invoiced {invoiced:0.##} vs accepted {accepted:0.##} (ordered {ordered:0.##}) exceeds the {qtyTolerance:0.##}% tolerance.",
-                    invoiced, ordered, accepted, 0m);
-        }
+        // 020 qty tolerance: |invoiced − accepted| inside tolerance, never above ordered+tolerance.
+        // Review fix I-1: with NOTHING accepted, any invoiced qty is MAXIMALLY outside tolerance —
+        // the old accepted>0 guard waved it through as a clean match on price alone.
+        if (accepted <= 0m)
+            return (InvoiceMatchResult.OnHold,
+                $"qty: invoiced {invoiced:0.##} vs accepted 0 — nothing has been received/accepted against PO {po.Id}, maximally outside the {qtyTolerance:0.##}% tolerance.",
+                invoiced, ordered, accepted, 0m);
+        var qtyVariance = Math.Abs(invoiced - accepted) / accepted * 100m;
+        if (qtyVariance > qtyTolerance || invoiced > ordered * (1 + qtyTolerance / 100m))
+            return (InvoiceMatchResult.OnHold,
+                $"qty: invoiced {invoiced:0.##} vs accepted {accepted:0.##} (ordered {ordered:0.##}) exceeds the {qtyTolerance:0.##}% tolerance.",
+                invoiced, ordered, accepted, 0m);
 
         // price tolerance: worst per-SKU variance vs the PO line price
         decimal worst = 0m;

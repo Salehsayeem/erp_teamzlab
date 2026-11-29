@@ -109,7 +109,7 @@ public class FinanceDeepP3Tests : IClassFixture<TestApiFactory>
     // plant a RECEIVED purchase order with one line + a full receipt so the two-way match has
     // procurement balances to compare against (raw context — the PO approval flow is PROC-owned)
     private void PlantPo(string poId, string supplierId, string sku, decimal qty, decimal price,
-        string? currency = null)
+        string? currency = null, bool withReceipt = true)
     {
         var options = new DbContextOptionsBuilder<ErpDbContext>().UseNpgsql(_factory.ConnectionString).Options;
         using var db = new ErpDbContext(options);
@@ -119,8 +119,9 @@ public class FinanceDeepP3Tests : IClassFixture<TestApiFactory>
                 DateTimeOffset.UtcNow, Currency: currency);
         po.Lines.Add(new Erp.Api.PoLine($"{poId}-L1", sku, $"{sku} probe item", qty, price));
         db.PurchaseOrders.Add(po);
-        db.Receipts.Add(new Erp.Api.Receipt($"{poId}-R1", "T-001", "LE-001", poId, sku, qty,
-            DateTimeOffset.UtcNow, Fin));
+        if (withReceipt)
+            db.Receipts.Add(new Erp.Api.Receipt($"{poId}-R1", "T-001", "LE-001", poId, sku, qty,
+                DateTimeOffset.UtcNow, Fin));
         db.SaveChanges();
     }
 
@@ -835,5 +836,81 @@ public class FinanceDeepP3Tests : IClassFixture<TestApiFactory>
 
         // the finance officer approves the maker's work (maker-checker holds)
         Assert.Equal(HttpStatusCode.OK, (await PostAsync($"/api/v1/supplier-invoices/{makerInvId}/approvals", new { }, Fin)).StatusCode);
+    }
+
+    // review fix round 1 / I-1 — 020 qty+receipt tolerance is the eligibility gate: with NOTHING
+    // received/accepted against the PO, any invoiced qty is maximally outside tolerance and must
+    // produce a named qty hold (never a clean match), leaving the invoice unapprovable.
+    [Fact]
+    public async Task Zero_Accepted_Qty_Match_Is_A_Named_Hold_And_Stays_Unapprovable()
+    {
+        var supplier = await CreateSupplier("zero");
+        PlantPo("PO-P3Z1", supplier, "SKU-P3Z", 10m, 5m, withReceipt: false);
+
+        var inv = await Capture(supplier, "DOC-P3-Z1", Today,
+            new[] { InvLine("SKU-P3Z", 10m, 5m) }, poId: "PO-P3Z1");
+        var invId = inv.GetProperty("id").GetString()!;
+
+        var match = await PostAsync($"/api/v1/supplier-invoices/{invId}/matches", new { }, Fin);
+        Assert.Equal(HttpStatusCode.Created, match.StatusCode);
+        var body = (await Json(match)).GetProperty("data");
+        Assert.Equal("OnHold", body.GetProperty("result").GetString());
+        Assert.Contains("qty", body.GetProperty("holdReason").GetString());
+        Assert.Contains("accepted 0", body.GetProperty("holdReason").GetString(), StringComparison.OrdinalIgnoreCase);
+
+        var stored = await GetAsync($"/api/v1/supplier-invoices/{invId}", Fin);
+        Assert.Equal("OnHold", stored.GetProperty("data").GetProperty("status").GetString());
+        var blocked = await PostAsync($"/api/v1/supplier-invoices/{invId}/approvals", new { }, Admin);
+        Assert.Equal(HttpStatusCode.Conflict, blocked.StatusCode);
+        Assert.Equal("AP_INVOICE_ON_HOLD", (await Json(blocked)).GetProperty("error").GetProperty("code").GetString());
+    }
+
+    // review fix round 1 / I-4 — the 024-edge emergency release: a non-approve/override maker is
+    // blocked, the override-class user needs a documented reason (400 EMERGENCY_REASON_REQUIRED),
+    // and a reasoned emergency release bypasses the above-limit approval gate while recording the
+    // batch fields + the finance.payment.emergency_release outbox event for post-event review.
+    [Fact]
+    public async Task Emergency_Release_Needs_Override_And_Reason_And_Leaves_A_Post_Review_Trail()
+    {
+        var (periodId, date) = await CreatePeriod(109, "emg");
+        PlantSetting("finance.payment_approval_limit", "100");
+        var supplier = await CreateSupplier("emg");
+        var invId = await CreateApprovedPayable(supplier, "DOC-P3-E1", date, 300m);
+        var proposalId = await CreateApprovedProposal("emg", "BANK-P3-E", date.AddDays(31));
+
+        // the maker (no ap:approve, no ap:override) cannot emergency-release at all
+        var maker = await PostAsync($"/api/v1/payment-proposals/{proposalId}/releases",
+            new { providerOutcome = (string?)null, emergency = true, reason = "bank cutoff" }, FinMaker);
+        Assert.Equal(HttpStatusCode.Forbidden, maker.StatusCode);
+        Assert.False((await Json(maker)).GetProperty("success").GetBoolean());
+
+        // the override-class user still needs a documented reason — never an unlogged bypass
+        var noReason = await PostAsync($"/api/v1/payment-proposals/{proposalId}/releases",
+            new { providerOutcome = (string?)null, emergency = true, reason = "" }, Fin);
+        Assert.Equal(HttpStatusCode.BadRequest, noReason.StatusCode);
+        Assert.Equal("EMERGENCY_REASON_REQUIRED", (await Json(noReason)).GetProperty("error").GetProperty("code").GetString());
+
+        // reasoned emergency release bypasses the above-limit gate (300 > 100, not approved)
+        var released = await PostAsync($"/api/v1/payment-proposals/{proposalId}/releases",
+            new { providerOutcome = "Settled", emergency = true, reason = "bank cutoff tonight" }, Fin);
+        Assert.Equal(HttpStatusCode.OK, released.StatusCode);
+        var body = (await Json(released)).GetProperty("data");
+        Assert.Equal("Released", body.GetProperty("status").GetString());
+        Assert.Equal("bank cutoff tonight", body.GetProperty("emergencyReason").GetString());
+        Assert.Equal(Fin, body.GetProperty("emergencyBy").GetString());
+
+        // the instruction is flagged emergency and the payable settled per the outcome
+        var board = await GetAsync("/api/v1/payment-instructions", Fin);
+        var instruction = board.GetProperty("data").EnumerateArray()
+            .Single(i => i.GetProperty("invoiceId").GetString() == invId);
+        Assert.True(instruction.GetProperty("emergency").GetBoolean());
+        var settled = await GetAsync($"/api/v1/supplier-invoices/{invId}", Fin);
+        Assert.Equal("Settled", settled.GetProperty("data").GetProperty("status").GetString());
+
+        // the outbox carries the post-event review trail (024 edge)
+        var options = new DbContextOptionsBuilder<ErpDbContext>().UseNpgsql(_factory.ConnectionString).Options;
+        using (var db = new ErpDbContext(options))
+            Assert.True(db.OutboxMessages.Any(o => o.Type == "finance.payment.emergency_release"),
+                "the emergency release must emit finance.payment.emergency_release for post-event review.");
     }
 }

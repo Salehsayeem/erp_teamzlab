@@ -49,6 +49,18 @@ public sealed class SupplierInvoicesController(IApInvoiceService invoices) : Con
         return (Envelope.OkBody(invoice!), 201);
     });
 
+    // review fix I-3: the stored match read — 404 when the invoice has not been matched yet
+    [HttpGet("{id}/matches")]
+    public IResult FindMatch(string id)
+    {
+        var u = CurrentUser.From(HttpContext);
+        if (!u.Has("ap:read")) return Envelope.Fail("FORBIDDEN", "ap:read permission required.", 403);
+        var match = invoices.FindMatch(id);
+        return match is null
+            ? Envelope.Fail("AP_MATCH_NOT_FOUND", $"Invoice {id} has no two-way match yet.", 404)
+            : Envelope.Ok(match);
+    }
+
     // 020: two-way match — a tolerance miss holds the invoice with a NAMED reason
     [HttpPost("{id}/matches")]
     public IResult Match(string id, MatchSupplierInvoiceRequest request) => Idem.Wrap(HttpContext, request, () =>
