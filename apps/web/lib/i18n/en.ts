@@ -3842,6 +3842,20 @@ export const en = {
     WITHHOLDING_PROFILE_MISSING: "The jurisdiction has no effective withholding profile — the computation is blocked per policy.",
     WITHHOLDING_CERTIFICATE_REQUIRED: "A valid withholding certificate is missing, expired, or does not match the transaction.",
     TAX_AUDIT_SCHEMA_UNSUPPORTED: "That audit export schema is not approved or has been superseded.",
+    // FINANCE-deep P4 — AR close (028/029/030/018/012)
+    CREDIT_NOTE_NOT_FOUND: "Credit note not found.",
+    CREDIT_NOTE_STATE_ERROR: "Only draft credit notes can be issued — this one is already issued.",
+    CREDIT_NOTE_APPROVAL_ERROR: "Maker-checker blocked: the preparer cannot issue their own credit note.",
+    CREDIT_NOTE_SOURCE_INVALID: "Corrections hang off issued (Posted) invoices only.",
+    CANCELLATION_STATE_ERROR: "This invoice is already cancelled — corrections are new linked documents.",
+    ALLOCATION_TARGET_INVALID: "That invoice is not a valid allocation target (issued, uncancelled, same payer, open amount required).",
+    ALLOCATION_STATE_ERROR: "Only pending allocations can be approved — the preparer cannot approve their own allocation.",
+    ALLOCATION_NOT_FOUND: "Allocation record not found for this receipt.",
+    GL_RECON_NOT_FOUND: "Reconciliation batch not found.",
+    GL_RECON_STATE_ERROR: "The batch cannot change state — already reconciled, or the preparer cannot mark their own batch.",
+    GL_RECON_MISMATCH: "The batch cannot be marked reconciled while exceptions are outstanding — timing differences stay pending.",
+    TEMPLATE_NOT_FOUND: "Recurring template not found.",
+    TEMPLATE_STATE_ERROR: "The template cannot change state — not draft/approved, or the preparer cannot approve their own template.",
   },
   // FINANCE-deep P5 admin screens — disjoint subnamespaces; later finance phases add their own
   fin: {

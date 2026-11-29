@@ -214,6 +214,14 @@ public class ErpDbContext(DbContextOptions<ErpDbContext> options) : DbContext(op
     public DbSet<TaxWorkpaper> TaxWorkpapers => Set<TaxWorkpaper>();
     public DbSet<TaxRecoveryClassification> TaxRecoveryClassifications => Set<TaxRecoveryClassification>();
     public DbSet<WithholdingLiability> WithholdingLiabilities => Set<WithholdingLiability>();
+    // -------- FINANCE-deep P4 (AR close: 028/029/030/018/012) --------
+    public DbSet<CreditNote> CreditNotes => Set<CreditNote>();
+    public DbSet<InvoiceCancellation> InvoiceCancellations => Set<InvoiceCancellation>();
+    public DbSet<ReceiptAllocation> ReceiptAllocations => Set<ReceiptAllocation>();
+    public DbSet<GlReconciliation> GlReconciliations => Set<GlReconciliation>();
+    public DbSet<GlReconException> GlReconExceptions => Set<GlReconException>();
+    public DbSet<RecurringJournalTemplate> RecurringJournalTemplates => Set<RecurringJournalTemplate>();
+    public DbSet<RecurringJournalGeneration> RecurringJournalGenerations => Set<RecurringJournalGeneration>();
     public DbSet<User> Users => Set<User>();
     public DbSet<Role> Roles => Set<Role>();
     public DbSet<Membership> Memberships => Set<Membership>();
@@ -2367,6 +2375,70 @@ public class ErpDbContext(DbContextOptions<ErpDbContext> options) : DbContext(op
             e.HasIndex(x => new { x.TenantId, x.LegalEntityId });
             e.HasIndex(x => new { x.TenantId, x.LegalEntityId, x.PaymentRef }); // source-payment linkage (040 AC1)
         });
+
+        // -------- FINANCE-deep P4 — AR close (tenant+entity on every table from day one,
+        // every FK-shaped column indexed; status flips that commit money carry EF concurrency
+        // tokens per the finance.md status+token rule) --------
+        mb.Entity<CreditNote>(e =>
+        {
+            e.ToTable("credit_notes");
+            e.HasKey(x => x.Id);
+            e.HasIndex(x => new { x.TenantId, x.LegalEntityId });
+            e.HasIndex(x => new { x.TenantId, x.LegalEntityId, x.InvoiceId }); // both-histories reads (028 AC1)
+            e.Property(x => x.Status).IsConcurrencyToken();
+        });
+
+        mb.Entity<InvoiceCancellation>(e =>
+        {
+            e.ToTable("invoice_cancellations");
+            e.HasKey(x => x.Id);
+            e.HasIndex(x => new { x.TenantId, x.LegalEntityId });
+            // the once-only rule: one cancellation per issued invoice
+            e.HasIndex(x => new { x.TenantId, x.LegalEntityId, x.InvoiceId }).IsUnique();
+        });
+
+        mb.Entity<ReceiptAllocation>(e =>
+        {
+            e.ToTable("receipt_allocations");
+            e.HasKey(x => x.Id);
+            e.HasIndex(x => new { x.TenantId, x.LegalEntityId });
+            e.HasIndex(x => new { x.TenantId, x.LegalEntityId, x.ReceiptCandidateId }); // applied/unapplied identity (029 AC1)
+            e.HasIndex(x => new { x.TenantId, x.LegalEntityId, x.InvoiceId }); // target scans (029 AC2)
+            e.Property(x => x.Status).IsConcurrencyToken();
+        });
+
+        mb.Entity<GlReconciliation>(e =>
+        {
+            e.ToTable("gl_reconciliations");
+            e.HasKey(x => x.Id);
+            e.HasIndex(x => new { x.TenantId, x.LegalEntityId });
+            e.HasIndex(x => new { x.TenantId, x.LegalEntityId, x.PeriodId }); // close-gate evidence scans (063)
+            e.Property(x => x.Status).IsConcurrencyToken();
+        });
+
+        mb.Entity<GlReconException>(e =>
+        {
+            e.ToTable("gl_reconciliation_exceptions");
+            e.HasKey(x => x.Id);
+            e.HasIndex(x => new { x.TenantId, x.LegalEntityId });
+            e.HasIndex(x => new { x.TenantId, x.LegalEntityId, x.BatchId }); // the line-level report read
+        });
+
+        mb.Entity<RecurringJournalTemplate>(e =>
+        {
+            e.ToTable("recurring_journal_templates");
+            e.HasKey(x => x.Id);
+            e.HasIndex(x => new { x.TenantId, x.LegalEntityId });
+            e.Property(x => x.Status).IsConcurrencyToken();
+        });
+
+        mb.Entity<RecurringJournalGeneration>(e =>
+        {
+            e.ToTable("recurring_journal_generations");
+            e.HasKey(x => x.Id); // {templateId}:{periodKey} — the id IS the once-per-period guarantee
+            e.HasIndex(x => new { x.TenantId, x.LegalEntityId });
+            e.HasIndex(x => new { x.TenantId, x.LegalEntityId, x.TemplateId }); // per-template schedule board
+        });
     }
 
     private static void ConfigureAssets(ModelBuilder mb)
@@ -2546,7 +2618,13 @@ public class ErpDbContext(DbContextOptions<ErpDbContext> options) : DbContext(op
                      // return mappings, withholding liabilities. doc_tjr starts at 3 because
                      // TJR-0001 (BD) and TJR-0002 (XS test desk) are seeded rows — the same
                      // A-0001 convention; the other four have no seeds.
-                     "tjr", "tpf", "tev", "trn", "whl" })
+                     "tjr", "tpf", "tev", "trn", "whl",
+                     // FINANCE-deep P4 (AddFinanceDeepP4) — AR close: credit notes (crn),
+                     // cancellations (can — an extra FREE slot beyond the brief's four, so both
+                     // correction-document families carry their OWN numbering per 028 AC2),
+                     // receipt allocations (ral), GL reconciliation batches (glr), recurring
+                     // journal templates (rjt). No seeds consume any of them.
+                     "crn", "can", "ral", "glr", "rjt" })
             mb.HasSequence<long>($"doc_{prefix}");
         mb.HasSequence<long>("doc_a", s => s.StartsAt(2));
         mb.HasSequence<long>("doc_fxr", s => s.StartsAt(3));
@@ -2830,5 +2908,15 @@ public class ErpDbContext(DbContextOptions<ErpDbContext> options) : DbContext(op
         mb.Entity<FinanceSetting>().HasData(
             new FinanceSetting("FS-accounting-basis", t, le, "finance.accounting_basis", "Accrual", new DateOnly(2026, 1, 1)),
             new FinanceSetting("FS-tax-point", t, le, "finance.tax_point", "InvoiceDate", new DateOnly(2026, 1, 1)));
+
+        // FINANCE-deep P4 (029/030): the two accounts the AR-close posting paths settle through
+        // — the landed chart had no bank/cash side, so allocation (Dr bank / Cr AR) and refunds
+        // (Dr unapplied-cash liability / Cr bank) would have had nowhere to post. Seed data,
+        // never code constants (R9b); both direct-postable like the rest of the chart.
+        mb.Entity<Account>().HasData(
+            new Account("ACC-1000", t, le, "1000", "Cash at Bank", AccountType.Asset, NormalBalance.Debit,
+                true, 1, "system", new DateTimeOffset(2026, 1, 1, 0, 0, 0, TimeSpan.Zero)),
+            new Account("ACC-2400", t, le, "2400", "Unapplied Customer Cash", AccountType.Liability, NormalBalance.Credit,
+                true, 1, "system", new DateTimeOffset(2026, 1, 1, 0, 0, 0, TimeSpan.Zero)));
     }
 }

@@ -105,18 +105,20 @@ public class FinanceDeepP4Tests : IClassFixture<TestApiFactory>
 
     // plant the full AR chain raw (P2 einvoice-board precedent): customer → SO → posted invoice
     // + its posted AR journal (Dr 1200 total / Cr 4000 net + 2200 tax) dated inside the invoice's
-    // period. journalId null plants the "timing difference" fixture (posted invoice, no leg yet).
-    private async Task<string> PlantPostedInvoice(string invoiceId, string customerId, decimal total,
-        DateOnly date, string? journalId = null, decimal tax = 0m)
+    // period. withJournal=false plants the "timing difference" fixture (posted invoice whose
+    // finance leg has not landed — JournalId stays null).
+    private async Task<string?> PlantPostedInvoice(string invoiceId, string customerId, decimal total,
+        DateOnly date, string? journalId = null, decimal tax = 0m, bool withJournal = true)
     {
         await EnsureCustomer(customerId, date);
         await using var db = new ErpDbContext(DbOptions);
         var at = new DateTimeOffset(date.ToDateTime(new TimeOnly(9, 0)), TimeSpan.Zero);
         db.SalesOrders.Add(new Erp.Api.SalesOrder($"SO-{invoiceId}", "T-001", "LE-001", customerId,
             Erp.Api.SoStatus.Invoiced, Fin, at));
-        string jid = journalId ?? $"J-P4-{invoiceId}";
-        if (journalId is null)
+        string? jid = null;
+        if (withJournal)
         {
+            jid = journalId ?? $"J-P4-{invoiceId}";
             var lines = new List<Erp.Api.JournalLine>
             {
                 new("1200", "Accounts Receivable", total, 0),
@@ -216,9 +218,10 @@ public class FinanceDeepP4Tests : IClassFixture<TestApiFactory>
             new { reason = "over", amount = 200m }, Fin);
         Assert.Equal(HttpStatusCode.BadRequest, over.StatusCode);
 
-        // draft the credit note (ar:write); its own CRN numbering + reason are on the document
-        var draft = await PostAsync($"/api/v1/invoices/{invoice}/credit-notes",
-            new { reason = "pricing error on line 2", amount = 23m }, Fin);
+        // draft the credit note (ar:write) under an Idempotency-Key; its own CRN numbering +
+        // reason are on the document
+        var draft = await PostIdemAsync($"/api/v1/invoices/{invoice}/credit-notes",
+            new { reason = "pricing error on line 2", amount = 23m }, Fin, "p4-crn-src");
         Assert.Equal(HttpStatusCode.Created, draft.StatusCode);
         var noteBody = (await Json(draft)).GetProperty("data");
         var noteId = noteBody.GetProperty("id").GetString()!;
@@ -227,9 +230,9 @@ public class FinanceDeepP4Tests : IClassFixture<TestApiFactory>
         Assert.Equal("pricing error on line 2", noteBody.GetProperty("reason").GetString());
         Assert.Equal(23m, noteBody.GetProperty("total").GetDecimal());
 
-        // Idem-Key replay returns the same document (money create idempotency)
+        // Idem-Key replay (same key + same payload) returns the SAME document, creating nothing
         var replay = await PostIdemAsync($"/api/v1/invoices/{invoice}/credit-notes",
-            new { reason = "pricing error on line 2", amount = 23m }, Fin, $"p4-crn-{noteId}");
+            new { reason = "pricing error on line 2", amount = 23m }, Fin, "p4-crn-src");
         Assert.Equal(HttpStatusCode.Created, replay.StatusCode);
         Assert.Equal(noteId, (await Json(replay)).GetProperty("data").GetProperty("id").GetString());
 
@@ -249,8 +252,8 @@ public class FinanceDeepP4Tests : IClassFixture<TestApiFactory>
         var journal = journals.GetProperty("data").EnumerateArray()
             .First(j => j.GetProperty("id").GetString() == journalId);
         var lines = journal.GetProperty("lines").EnumerateArray().ToList();
-        Assert.Equal(3m, lines.Single(l => l.GetProperty("accountCode").GetString() == "2200").GetProperty("debit").GetDecimal());
-        Assert.Equal(20m, lines.Single(l => l.GetProperty("accountCode").GetString() == "4000").GetProperty("debit").GetDecimal());
+        Assert.Equal(3.45m, lines.Single(l => l.GetProperty("accountCode").GetString() == "2200").GetProperty("debit").GetDecimal());
+        Assert.Equal(19.55m, lines.Single(l => l.GetProperty("accountCode").GetString() == "4000").GetProperty("debit").GetDecimal());
         Assert.Equal(23m, lines.Single(l => l.GetProperty("accountCode").GetString() == "1200").GetProperty("credit").GetDecimal());
         Assert.Equal(date, DateOnly.Parse(journal.GetProperty("accountingDate").GetString()!));
 
@@ -571,7 +574,7 @@ public class FinanceDeepP4Tests : IClassFixture<TestApiFactory>
         var (mismatchPeriod, mismatchDate, _) = await CreatePeriod(104, "glm");
         // subledger: one explained invoice (journal leg) + one timing difference (no leg yet)
         await PlantPostedInvoice("INV-P4-GLM-1", "C-P4-GLM", 200m, mismatchDate);
-        await PlantPostedInvoice("INV-P4-GLM-2", "C-P4-GLM", 50m, mismatchDate, journalId: null);
+        await PlantPostedInvoice("INV-P4-GLM-2", "C-P4-GLM", 50m, mismatchDate, withJournal: false);
 
         var batch = await PostAsync("/api/v1/gl-reconciliations",
             new { subledger = "AR", controlAccount = "1200", periodId = mismatchPeriod }, Fin);
@@ -599,7 +602,7 @@ public class FinanceDeepP4Tests : IClassFixture<TestApiFactory>
 
         // the batch is NOT mislabeled complete — still Pending with its exceptions retained
         var detail = await GetAsync($"/api/v1/gl-reconciliations/{batchId}", Fin);
-        Assert.Equal("Pending", detail.GetProperty("data").GetProperty("status").GetString());
+        Assert.Equal("Pending", detail.GetProperty("data").GetProperty("batch").GetProperty("status").GetString());
         Assert.Contains(detail.GetProperty("data").GetProperty("exceptions").EnumerateArray(),
             e => e.GetProperty("sourceId").GetString()!.Contains("INV-P4-GLM-2"));
 

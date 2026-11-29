@@ -22,6 +22,9 @@ public static class ErrorStatus
         // FINANCE-deep P2 — request-shaped 400s: missing mandatory jurisdiction facts (033 AC1),
         // invalid/expired/mismatched evidence (034, brief-pinned), unsupported audit schema (038 AC2)
         "TAX_FACTS_MISSING" or "TAX_EVIDENCE_INVALID" or "TAX_AUDIT_SCHEMA_UNSUPPORTED" => 400,
+        // FINANCE-deep P4 — brief-pinned 400: allocation against a closed/reversed/wrong-customer
+        // invoice (029 AC2) is a request-shaped target-identity failure
+        "ALLOCATION_TARGET_INVALID" => 400,
         "FORBIDDEN" or "DELEGATION_SCOPE_DENIED" or "DISPOSITION_SOD_ERROR" => 403,
         _ when code.EndsWith("_NOT_FOUND", StringComparison.Ordinal) => 404,
         _ => 409,
