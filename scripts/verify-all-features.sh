@@ -215,20 +215,25 @@ req POST /api/v1/tax-profiles "$FIN" '{"jurisdictionCode":"SMOKE-P4-TJ","name":"
 expect_status 201 "POST /tax-profiles"
 req POST /api/v1/tax-profiles/resolve "$FIN" '{"country":"QT","facts":{}}'
 expect_status 200 "resolve returns the single applicable profile"
-expect_json 'j.data.profile.jurisdictionCode' "SMOKE-P4-TJ" "resolve pins the configured jurisdiction"
+expect_json 'j.data.jurisdiction.code' "SMOKE-P4-TJ" "resolve pins the configured jurisdiction"
 # the mandated chain continues: evidence -> publication draft -> approve/publish -> workpaper + reconciliation
 TODAY_F="$(date +%F)"
 req POST /api/v1/tax-evidences "$FIN" '{"kind":"Exemption","jurisdictionCode":"SMOKE-P4-TJ","counterpartyId":"SMOKE-P4-CP","reason":"SMOKE-P4 statutory relief","evidenceRef":"SMOKE-P4-cert","validFrom":"2025-01-01","validTo":"2030-01-01"}'
 expect_status 201 "POST /tax-evidences (exemption certificate)"
-req POST /api/v1/tax-codes "$FIN" '{"code":"VAT-SMOKE-P4","ratePct":10,"basis":"Standard","recoverable":true,"effectiveFrom":"2030-01-01"}'
-expect_status 201 "POST /tax-codes (revision for the publication chain)"
-req POST /api/v1/tax-codes/VAT-SMOKE-P4/publications "$FIN" '{"ratePct":12.5,"basis":"Standard","recoverable":true,"effectiveFrom":"2033-01-01","reason":"SMOKE-P4 rate revision"}'
+# 032/035: the revision must be effective ON the posting date (today) and the rate must make
+# the fixture journal balance AFTER the VAT control line (Cr 100 revenue + Cr 15 VAT = Dr 115)
+req POST /api/v1/tax-codes "$FIN" '{"code":"VAT-SMOKE-P4","ratePct":15,"basis":"Standard","recoverable":true,"effectiveFrom":"'"$TODAY_F"'"}'
+expect_status 201 "POST /tax-codes (revision effective today, for the publication chain)"
+P4TC=$(printf '%s' "$BODY" | jget 'j.data.id')
+# 042: the publication family anchor is the TAX CODE ID (TC-...-V1), not the bare code —
+# the publications controller resolves {id} through TaxCodeRepository.Find (an id match)
+req POST "/api/v1/tax-codes/$P4TC/publications" "$FIN" '{"ratePct":12.5,"basis":"Standard","recoverable":true,"effectiveFrom":"2033-01-01","reason":"SMOKE-P4 rate revision"}'
 expect_status 201 "POST publications drafts the rule change (042)"
 P4PUB=$(printf '%s' "$BODY" | jget 'j.data.id')
 expect_json 'j.data.status' "Draft" "the draft applies to nothing until approved"
-req POST "/api/v1/tax-codes/VAT-SMOKE-P4/publications/$P4PUB/approvals" "$FIN" '{}'
+req POST "/api/v1/tax-codes/$P4TC/publications/$P4PUB/approvals" "$FIN" '{}'
 expect_status 409 "preparer cannot publish own draft (maker-checker)"
-req POST "/api/v1/tax-codes/VAT-SMOKE-P4/publications/$P4PUB/approvals" "$ADMIN" '{}'
+req POST "/api/v1/tax-codes/$P4TC/publications/$P4PUB/approvals" "$ADMIN" '{}'
 expect_status 200 "checker approves and publishes (revision materialized)"
 expect_json 'j.data.status' "Published" "publication is terminal at Published"
 req POST /api/v1/journals "$FIN" '{"memo":"SMOKE-P4 tax fixture","lines":[{"accountCode":"4000","accountName":"Sales Revenue","debit":0,"credit":100,"taxCodeId":"VAT-SMOKE-P4"},{"accountCode":"1200","accountName":"Accounts Receivable","debit":115,"credit":0}]}'
