@@ -127,6 +127,11 @@ public sealed class ArCloseService(
 
         var (guardCode, guardMsg) = FinanceGuards.EnsurePeriodOpen(db, ec, invoice.InvoiceDate);
         if (guardCode is not null) return (null, guardCode, guardMsg);
+        // re-check at commit (finance.md): another note issued between draft and approval may
+        // have consumed the open amount — never issue past it
+        if (ArOpen(invoice) < note.Total)
+            return (null, "CREDIT_NOTE_STATE_ERROR",
+                $"Credit note {note.Id} for {note.Total:0.00} no longer fits the invoice open amount; a concurrent correction consumed it.");
 
         var lines = new List<JournalLine>
         {
@@ -315,6 +320,11 @@ public sealed class ArCloseService(
 
         var (guardCode, guardMsg) = FinanceGuards.EnsurePeriodOpen(db, ec, invoice.InvoiceDate);
         if (guardCode is not null) return (null, guardCode, guardMsg);
+        // re-check at commit: a concurrent allocation approval may have consumed the open amount
+        var appliedNow = Round2((allocation.AmountSettled ?? allocation.Amount) - (allocation.ExchangeDifference ?? 0m));
+        if (SettledOpen(invoice) < appliedNow)
+            return (null, "ALLOCATION_STATE_ERROR",
+                $"Allocation {allocation.Id} applies {appliedNow:0.00} but the invoice open was consumed by a concurrent approval.");
 
         var journal = SettlementJournal(approver, allocation, invoice.Id, $"Allocation {allocation.Id}: receipt {receiptCandidateId} settles invoice {invoice.Id}");
         var approved = allocation with { Status = AllocationStatus.Approved, ApprovedBy = approver.Id,
@@ -497,10 +507,10 @@ public sealed class ArCloseService(
         var candidate = Candidates.FirstOrDefault(c => c.Id == receiptCandidateId);
         if (candidate is null || candidate.Status != ReceiptCandidateStatus.Unapplied) return;
         if (Round2(ReceiptRemainder(candidate) - justApproved) != 0m) return;
+        // provenance lives in the allocation rows + audit — the SALES-visible PayerRef is untouched
         db.ReceiptCandidates.Entry(candidate).CurrentValues.SetValues(candidate with
         {
             Status = ReceiptCandidateStatus.Applied,
-            PayerRef = $"applied by {approver.Id} at {DateTimeOffset.UtcNow:u}",
         });
     }
 }

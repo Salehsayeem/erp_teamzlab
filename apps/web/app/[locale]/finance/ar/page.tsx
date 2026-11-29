@@ -111,7 +111,6 @@ export default function ArCorrectionsPage() {
   if (!ready || phase === "loading") return <LoadingSkeleton rows={6} label={t.common.loading} />;
   if (phase === "error") return <ErrorState message={f.loadFailed} retryLabel={t.common.retry} onRetry={() => void load()} />;
 
-  const selected = invoices?.find((i) => i.id === form.invoiceId);
   const money = (v: number, c: string) => <span className="mono">{fmtMoney(v, locale, c)}</span>;
 
   return (
