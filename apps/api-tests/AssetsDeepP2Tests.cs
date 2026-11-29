@@ -345,7 +345,7 @@ public class AssetsDeepP2Tests : IClassFixture<TestApiFactory>
         Assert.Equal("VALIDATION_ERROR", (await Json(cycle)).GetProperty("error").GetProperty("code").GetString());
 
         // rollup reconciles: parent + active component (045 AC1)
-        var rollup = await GetAsync($"/api/v1/assets/{parent}/components", Writer);
+        var rollup = (await GetAsync($"/api/v1/assets/{parent}/components", Writer)).GetProperty("data");
         Assert.Equal(700m, rollup.GetProperty("rollup").GetProperty("cost").GetDecimal());
         Assert.Equal(700m, rollup.GetProperty("rollup").GetProperty("bookValue").GetDecimal());
 
@@ -363,7 +363,7 @@ public class AssetsDeepP2Tests : IClassFixture<TestApiFactory>
         Assert.Equal("Active", after[parent].GetProperty("status").GetString()); // parent survives
 
         // rollup drops the retired component (aggregation policy: active components only)
-        var rollupAfter = await GetAsync($"/api/v1/assets/{parent}/components", Writer);
+        var rollupAfter = (await GetAsync($"/api/v1/assets/{parent}/components", Writer)).GetProperty("data");
         Assert.Equal(600m, rollupAfter.GetProperty("rollup").GetProperty("cost").GetDecimal());
 
         // edge: a second retirement of the already-retired component is rejected
@@ -379,12 +379,22 @@ public class AssetsDeepP2Tests : IClassFixture<TestApiFactory>
     [Fact]
     public async Task Count_Campaign_Population_Double_Scan_Recon_Never_Overwrites()
     {
-        var a = await SeedActiveAsset($"CNT-{_run}A", 100m, "LOC-A1");
-        var b = await SeedActiveAsset($"CNT-{_run}B", 50m, "LOC-A2");
+        // an isolated location so the snapshot population is exactly this test's two assets
+        var whRes = await PostAsync("/api/v1/warehouses",
+            new { code = $"WHP2-{_run}", name = $"Count warehouse {_run}" }, Checker);
+        Assert.Equal(HttpStatusCode.Created, whRes.StatusCode);
+        var warehouseId = (await Json(whRes)).GetProperty("data").GetProperty("id").GetString()!;
+        var locRes = await PostAsync("/api/v1/locations",
+            new { warehouseId, code = $"CNTL-{_run}", name = $"Count location {_run}" }, Checker);
+        Assert.Equal(HttpStatusCode.Created, locRes.StatusCode);
+        var locationId = (await Json(locRes)).GetProperty("data").GetProperty("id").GetString()!;
+
+        var a = await SeedActiveAsset($"CNT-{_run}A", 100m, locationId);
+        var b = await SeedActiveAsset($"CNT-{_run}B", 50m, locationId);
         var outsider = await SeedAsset($"CNT-{_run}X", 10m); // created AFTER the campaign below
 
         var create = await PostAsync("/api/v1/asset-count-campaigns",
-            new { name = $"Count {_run}", snapshotDate = DateTime.UtcNow.ToString("yyyy-MM-dd") }, Writer, $"CNT-{_run}");
+            new { name = $"Count {_run}", snapshotDate = DateTime.UtcNow.ToString("yyyy-MM-dd"), locationId }, Writer, $"CNT-{_run}");
         Assert.Equal(HttpStatusCode.Created, create.StatusCode);
         var campaign = (await Json(create)).GetProperty("data");
         var campaignId = campaign.GetProperty("id").GetString()!;
@@ -396,15 +406,15 @@ public class AssetsDeepP2Tests : IClassFixture<TestApiFactory>
         Assert.Equal(HttpStatusCode.BadRequest, outside.StatusCode);
 
         var first = await PostAsync($"/api/v1/asset-count-campaigns/{campaignId}/scans",
-            new { assetId = a, countedLocationId = "LOC-A1" }, Writer);
+            new { assetId = a, countedLocationId = locationId }, Writer);
         Assert.Equal(HttpStatusCode.Created, first.StatusCode);
-        Assert.False((await Json(first)).GetProperty("duplicate").GetBoolean());
+        Assert.False((await Json(first)).GetProperty("data").GetProperty("duplicate").GetBoolean());
 
         // AC2: scanning the same tag twice flags duplicate without double-counting
         var secondScan = await PostAsync($"/api/v1/asset-count-campaigns/{campaignId}/scans",
-            new { assetId = a, countedLocationId = "LOC-A1" }, Writer);
+            new { assetId = a, countedLocationId = locationId }, Writer);
         Assert.Equal(HttpStatusCode.OK, secondScan.StatusCode);
-        Assert.True((await Json(secondScan)).GetProperty("duplicate").GetBoolean());
+        Assert.True((await Json(secondScan)).GetProperty("data").GetProperty("duplicate").GetBoolean());
 
         // B scanned at the wrong location → mismatch outcome
         Assert.Equal(HttpStatusCode.Created, (await PostAsync($"/api/v1/asset-count-campaigns/{campaignId}/scans",
@@ -429,7 +439,7 @@ public class AssetsDeepP2Tests : IClassFixture<TestApiFactory>
 
         // AC3: approval proposes, never overwrites — B is still recorded at LOC-A2
         var rows = (await GetAsync("/api/v1/assets", Checker)).GetProperty("data").EnumerateArray().ToDictionary(r => r.GetProperty("id").GetString()!);
-        Assert.Equal("LOC-A2", rows[b].GetProperty("locationId").GetString());
+        Assert.Equal(locationId, rows[b].GetProperty("locationId").GetString()); // proposed relocate NOT applied
 
         // single reconciliation per campaign
         Assert.Equal(HttpStatusCode.Conflict,
@@ -442,22 +452,24 @@ public class AssetsDeepP2Tests : IClassFixture<TestApiFactory>
     [Fact]
     public async Task Maintenance_Timeline_Repair_Expense_Until_Capitalization_References()
     {
-        var asset = await SeedActiveAsset($"MTL-{_run}", 600m);
+        // a DRAFT asset — its capitalization (draft → in service) is the authorized event the
+        // capitalize link must reference; the timeline works on draft and active alike
+        var asset = await SeedAsset($"MTL-{_run}", 600m);
         var mav = PlantMaintenance(asset, "w1");
         PlantMaintenance(asset, "w2");
 
         // AC1: linked maintenance appears on the timeline
         var timeline = await GetAsync($"/api/v1/assets/{asset}/timeline", Writer);
-        Assert.Equal(2, timeline.GetProperty("maintenance").GetArrayLength());
+        Assert.Equal(2, timeline.GetProperty("data").GetProperty("maintenance").GetArrayLength());
 
         var link = await PostAsync($"/api/v1/assets/{asset}/timeline-links",
             new { sourceId = mav, treatment = "Repair", reason = "Bearing replacement" }, Writer, $"MTL-{_run}-1");
         Assert.Equal(HttpStatusCode.Created, link.StatusCode);
-        var linkId = (await Json(link)).GetProperty("data").GetProperty("id").GetString()!;
+        var linkId = (await Json(link)).GetProperty("data").GetProperty("link").GetProperty("id").GetString()!;
 
         // AC2: the repair stays EXPENSE
         var shown = await GetAsync($"/api/v1/assets/{asset}/timeline", Writer);
-        Assert.Equal("expense", shown.GetProperty("links").EnumerateArray().First()
+        Assert.Equal("expense", shown.GetProperty("data").GetProperty("links").EnumerateArray().First()
             .GetProperty("classification").GetString());
 
         // a PENDING capitalization is not an authorized reference — still expense
@@ -476,9 +488,9 @@ public class AssetsDeepP2Tests : IClassFixture<TestApiFactory>
         var capLink = await PostAsync($"/api/v1/assets/{asset}/timeline-links",
             new { sourceId = mav, treatment = "Capitalize", capitalizationEventId = capEvent }, Writer, $"MTL-{_run}-3");
         Assert.Equal(HttpStatusCode.Created, capLink.StatusCode);
-        var capLinkId = (await Json(capLink)).GetProperty("data").GetProperty("id").GetString()!;
+        var capLinkId = (await Json(capLink)).GetProperty("data").GetProperty("link").GetProperty("id").GetString()!;
         var capitalized = await GetAsync($"/api/v1/assets/{asset}/timeline", Writer);
-        Assert.Contains(capitalized.GetProperty("links").EnumerateArray(),
+        Assert.Contains(capitalized.GetProperty("data").GetProperty("links").EnumerateArray(),
             l => l.GetProperty("classification").GetString() == "capitalized");
 
         // a foreign/unknown source id is a 404
@@ -491,12 +503,12 @@ public class AssetsDeepP2Tests : IClassFixture<TestApiFactory>
         var unlink = await PostAsync($"/api/v1/assets/{asset}/timeline-links/{capLinkId}/unlinks",
             new { reason = "Wrong outage linked" }, Writer);
         Assert.Equal(HttpStatusCode.OK, unlink.StatusCode);
-        var corrected = (await Json(unlink)).GetProperty("data");
+        var corrected = (await Json(unlink)).GetProperty("data").GetProperty("link");
         Assert.NotNull(corrected.GetProperty("unlinkedAt"));
         Assert.Equal("Wrong outage linked", corrected.GetProperty("unlinkReason").GetString());
 
         var after = await GetAsync($"/api/v1/assets/{asset}/timeline", Writer);
-        var links = after.GetProperty("links").EnumerateArray().ToList();
+        var links = after.GetProperty("data").GetProperty("links").EnumerateArray().ToList();
         Assert.Equal(2, links.Count); // nothing deleted — the corrected link survives
         Assert.Contains(links, l => l.GetProperty("id").GetString() == capLinkId
             && l.GetProperty("unlinkedAt").ValueKind != JsonValueKind.Null);
@@ -513,7 +525,7 @@ public class AssetsDeepP2Tests : IClassFixture<TestApiFactory>
     [Fact]
     public async Task U016_Maker_Only_Sweep_P2_Approve_Gates()
     {
-        var (po, r1, _) = await PlantReceipts($"SKU-P2U-{_run}", 4, 6, 25m);
+        var (po, r1, r2) = await PlantReceipts($"SKU-P2U-{_run}", 4, 6, 25m);
         var asset = await SeedAsset($"U16-{_run}", 100m);
 
         // maker proposes: fine
@@ -525,8 +537,16 @@ public class AssetsDeepP2Tests : IClassFixture<TestApiFactory>
         Assert.Equal(HttpStatusCode.Created, propose.StatusCode);
         var eventId = (await Json(propose)).GetProperty("data").GetProperty("event").GetProperty("id").GetString()!;
 
-        // …but approving (a proposal made by ANOTHER user) is 403 — no assets:approve
-        var approve = await PostAsync($"/api/v1/assets/{asset}/capitalizations/{eventId}/approvals", new { }, Maker2);
+        // …but approving (a proposal made by ANOTHER user — maker-checker passes first) is 403
+        var writersAsset = await SeedAsset($"U16W-{_run}", 100m);
+        var writersProposal = await PostAsync("/api/v1/asset-capitalizations", new
+        {
+            assetId = writersAsset,
+            lines = new object[] { new { receiptLineId = r2, included = true, amount = 100m, reason = (string?)null } },
+        }, Writer, $"U16-{_run}-3");
+        Assert.Equal(HttpStatusCode.Created, writersProposal.StatusCode);
+        var writersEvent = (await Json(writersProposal)).GetProperty("data").GetProperty("event").GetProperty("id").GetString()!;
+        var approve = await PostAsync($"/api/v1/assets/{writersAsset}/capitalizations/{writersEvent}/approvals", new { }, Maker2);
         Assert.Equal(HttpStatusCode.Forbidden, approve.StatusCode);
         Assert.Equal("FORBIDDEN", (await Json(approve)).GetProperty("error").GetProperty("code").GetString());
 

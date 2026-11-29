@@ -62,6 +62,52 @@ public record AssetTaxProfile(string Id, string TenantId, string LegalEntityId, 
     string Jurisdiction, string ProfileVersion, string Convention, DateOnly EffectiveFrom, DateOnly? EffectiveTo,
     string CreatedBy, DateTimeOffset CreatedAt);
 
+// --- P2: capitalization depth, components, counts, timeline (ERP-ASSETS-043/044/045/052/054) ---
+
+// Source-line traceability for a capitalization proposal (043 AC2): each line names a PROC
+// receipt (read-only by id — ruling Q-A5, no auto-drafted assets) as included or excluded with
+// the reason. The partial unique index over INCLUDED receipt lines is the 043 AC3 guarantee —
+// the same source line can never fund a second addition.
+public record AssetCapitalizationLine(string Id, string TenantId, string LegalEntityId, string AssetId,
+    string EventId, string ReceiptLineId, bool Included, decimal Amount, string Reason,
+    string CreatedBy, DateTimeOffset CreatedAt);
+
+// One share of a multi-asset CIP settlement (044 AC1): the allocations of an approved
+// settlement sum EXACTLY to the CIP amount, each carrying its explicit residual policy; the
+// approval stamps the in-service date and resulting asset ids (044 AC2).
+public record AssetCapitalizationAllocation(string Id, string TenantId, string LegalEntityId, string EventId,
+    string AssetId, decimal Amount, decimal ResidualRate, string CreatedBy, DateTimeOffset CreatedAt);
+
+// Parent/component structure (045): components are themselves register assets; the link is
+// never deleted so link history survives replacements.
+public record AssetComponent(string Id, string TenantId, string LegalEntityId, string ParentAssetId,
+    string ComponentAssetId, string CreatedBy, DateTimeOffset CreatedAt);
+
+public enum CountCampaignStatus { Open, Proposed, Approved }
+
+// Physical verification campaign (052 AC1): the population is snapshotted at creation (json
+// array of asset ids) so later register changes never silently move the goalposts. ReconJson
+// holds the proposed master changes / investigation cases — proposals only, never applied.
+public record AssetCountCampaign(string Id, string TenantId, string LegalEntityId, string Name,
+    string? LocationId, DateOnly SnapshotDate, List<string> Population, CountCampaignStatus Status,
+    int DuplicateScans, string? ReconJson, string? ProposedBy, DateTimeOffset? ProposedAt,
+    string? ApprovedBy, DateTimeOffset? ApprovedAt, string CreatedBy, DateTimeOffset CreatedAt);
+
+// One scan within a campaign (052 AC2): UNIQUE (campaign, asset) — a second scan of the same
+// tag is answered with duplicate=true and never inserts a second row.
+public record AssetCountScan(string Id, string TenantId, string LegalEntityId, string CampaignId,
+    string AssetId, string? CountedLocationId, string? Note, string ScannedBy, DateTimeOffset At);
+
+public enum TimelineLinkTreatment { Repair, Capitalize }
+
+// Maintenance-history link (054): an MF7 feed row attached to the asset as Repair (expense)
+// or Capitalize (referencing an APPROVED capitalization event — the authorization anchor).
+// Unlink is a dated correction stamped on the row; the row is never deleted (054 AC3).
+public record AssetTimelineLink(string Id, string TenantId, string LegalEntityId, string AssetId,
+    string MaintenanceEventId, TimelineLinkTreatment Treatment, string? CapitalizationEventId,
+    string? Reason, DateTimeOffset? UnlinkedAt, string? UnlinkedBy, string? UnlinkReason,
+    string CreatedBy, DateTimeOffset CreatedAt);
+
 public record Project(string Id, string TenantId, string LegalEntityId, string Name, ProjectStatus Status,
     decimal Budget, string ManagerId, string Currency, string? CustomerId, string CreatedBy, DateTimeOffset CreatedAt);
 

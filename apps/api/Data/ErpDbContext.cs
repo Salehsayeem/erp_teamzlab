@@ -1,3 +1,4 @@
+using System.Text.Json;
 using System.Text.RegularExpressions;
 using Erp.Api.Interfaces;
 using Microsoft.EntityFrameworkCore;
@@ -154,6 +155,12 @@ public class ErpDbContext(DbContextOptions<ErpDbContext> options) : DbContext(op
     public DbSet<DepreciationSchedule> DepreciationSchedules => Set<DepreciationSchedule>();
     public DbSet<AssetLifeReassessment> AssetLifeReassessments => Set<AssetLifeReassessment>();
     public DbSet<AssetTaxProfile> AssetTaxProfiles => Set<AssetTaxProfile>();
+    public DbSet<AssetCapitalizationLine> CapitalizationLines => Set<AssetCapitalizationLine>();
+    public DbSet<AssetCapitalizationAllocation> CapitalizationAllocations => Set<AssetCapitalizationAllocation>();
+    public DbSet<AssetComponent> Components => Set<AssetComponent>();
+    public DbSet<AssetCountCampaign> CountCampaigns => Set<AssetCountCampaign>();
+    public DbSet<AssetCountScan> CountScans => Set<AssetCountScan>();
+    public DbSet<AssetTimelineLink> TimelineLinks => Set<AssetTimelineLink>();
     public DbSet<Project> Projects => Set<Project>();
     public DbSet<ProjectTask> ProjectTasks => Set<ProjectTask>();
     public DbSet<ServiceCase> ServiceCases => Set<ServiceCase>();
@@ -2649,6 +2656,79 @@ public class ErpDbContext(DbContextOptions<ErpDbContext> options) : DbContext(op
             e.HasOne<AssetBook>().WithMany().HasForeignKey(x => x.BookId).OnDelete(DeleteBehavior.Restrict);
         });
 
+        // P2 (043/044/045/052/054) — additive tables, landed asset tables untouched
+        mb.Entity<AssetCapitalizationLine>(e =>
+        {
+            e.ToTable("asset_capitalization_lines");
+            e.HasKey(x => x.Id);
+            // 043 AC3: the same INCLUDED receipt line can never fund a second addition — the
+            // partial index is the DB-level guard (read-then-write propose checks are advisory)
+            e.HasIndex(x => new { x.TenantId, x.LegalEntityId, x.ReceiptLineId }).IsUnique().HasFilter("included");
+            e.HasIndex(x => new { x.TenantId, x.LegalEntityId });
+            e.HasIndex(x => x.EventId);
+            e.HasIndex(x => x.AssetId);
+            e.HasOne<FixedAsset>().WithMany().HasForeignKey(x => x.AssetId).OnDelete(DeleteBehavior.Restrict);
+        });
+
+        mb.Entity<AssetCapitalizationAllocation>(e =>
+        {
+            e.ToTable("asset_capitalization_allocations");
+            e.HasKey(x => x.Id);
+            e.HasIndex(x => new { x.TenantId, x.LegalEntityId });
+            e.HasIndex(x => x.EventId);
+            e.HasIndex(x => x.AssetId);
+            e.HasOne<FixedAsset>().WithMany().HasForeignKey(x => x.AssetId).OnDelete(DeleteBehavior.Restrict);
+        });
+
+        mb.Entity<AssetComponent>(e =>
+        {
+            e.ToTable("asset_components");
+            e.HasKey(x => x.Id);
+            // links are never deleted (045 — link history survives replacements); the pair is
+            // unique so a duplicate active link cannot exist
+            e.HasIndex(x => new { x.TenantId, x.LegalEntityId, x.ParentAssetId, x.ComponentAssetId }).IsUnique();
+            e.HasIndex(x => new { x.TenantId, x.LegalEntityId });
+            e.HasIndex(x => x.ParentAssetId);
+            e.HasIndex(x => x.ComponentAssetId);
+            e.HasOne<FixedAsset>().WithMany().HasForeignKey(x => x.ParentAssetId).OnDelete(DeleteBehavior.Restrict);
+            e.HasOne<FixedAsset>().WithMany().HasForeignKey(x => x.ComponentAssetId).OnDelete(DeleteBehavior.Restrict);
+        });
+
+        mb.Entity<AssetCountCampaign>(e =>
+        {
+            e.ToTable("asset_count_campaigns");
+            e.HasKey(x => x.Id);
+            // the status flip Open→Proposed→Approved is the maker-checker token — a stale
+            // second approval matches zero rows (same pattern as asset_events.JournalId)
+            e.Property(x => x.Status).IsConcurrencyToken();
+            e.Property(x => x.Population).HasConversion(
+                v => JsonSerializer.Serialize(v, (JsonSerializerOptions?)null),
+                v => JsonSerializer.Deserialize<List<string>>(v, (JsonSerializerOptions?)null) ?? new List<string>());
+            e.HasIndex(x => new { x.TenantId, x.LegalEntityId });
+        });
+
+        mb.Entity<AssetCountScan>(e =>
+        {
+            e.ToTable("asset_count_scans");
+            e.HasKey(x => x.Id);
+            // 052 AC2: one scan row per campaign+asset — the double scan is answered from this
+            // row (duplicate=true), never double-counted
+            e.HasIndex(x => new { x.TenantId, x.LegalEntityId, x.CampaignId, x.AssetId }).IsUnique();
+            e.HasIndex(x => new { x.TenantId, x.LegalEntityId });
+            e.HasIndex(x => x.CampaignId);
+            e.HasOne<AssetCountCampaign>().WithMany().HasForeignKey(x => x.CampaignId).OnDelete(DeleteBehavior.Restrict);
+        });
+
+        mb.Entity<AssetTimelineLink>(e =>
+        {
+            e.ToTable("asset_timeline_links");
+            e.HasKey(x => x.Id);
+            e.HasIndex(x => new { x.TenantId, x.LegalEntityId });
+            e.HasIndex(x => x.AssetId);
+            e.HasIndex(x => x.MaintenanceEventId);
+            e.HasOne<FixedAsset>().WithMany().HasForeignKey(x => x.AssetId).OnDelete(DeleteBehavior.Restrict);
+        });
+
         mb.Entity<Project>(e =>
         {
             e.ToTable("projects");
@@ -2799,7 +2879,11 @@ public class ErpDbContext(DbContextOptions<ErpDbContext> options) : DbContext(op
                      // ASSETS-deep P1 (AddAssetsDeepP1): books (abk), schedules (drs), life
                      // reassessments (lra), tax profiles (atp). doc_abk starts at 2 because
                      // ABK-0001 (corporate book) is a seeded row — the A-0001 convention.
-                     "abk", "drs", "lra", "atp" })
+                     "abk", "drs", "lra", "atp",
+                     // ASSETS-deep P2 (AddAssetsDeepP2): capitalization source lines (acl) and
+                     // settlement allocations (aca), components (acm), count campaigns (ccm) and
+                     // scans (acs), timeline links (atl) — no seeds, so all start at 1
+                     "acl", "aca", "acm", "ccm", "acs", "atl" })
             mb.HasSequence<long>($"doc_{prefix}");
         mb.HasSequence<long>("doc_a", s => s.StartsAt(2));
         mb.HasSequence<long>("doc_fxr", s => s.StartsAt(3));
