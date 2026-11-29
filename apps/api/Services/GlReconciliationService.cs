@@ -140,6 +140,11 @@ public sealed class GlReconciliationService(ErpDbContext db, EntityContext ec, I
     // AP credit until a payment journal lands (P3 posts none), so they stay in the ledger. An
     // approved payable with no journal yet is the timing difference: it anchors at its tax point
     // and Diff labels it subledger_unmatched pending the finance leg.
+    //
+    // fix round 1: the leg owns its correction family too (026) — an approved adjustment posts
+    // Dr 2100 (credit note-down) or Cr 2100 (debit re-bill) of applied+tax at ITS approval, so
+    // both kinds are expected lines here; without them the real control lines are mislabeled
+    // gl_unmatched and the period can never reconcile.
     private List<ReconEntry> ApEntries(DateOnly from, DateOnly to)
     {
         var invoices = db.SupplierInvoices
@@ -147,11 +152,36 @@ public sealed class GlReconciliationService(ErpDbContext db, EntityContext ec, I
                 && (i.Status == SupplierInvoiceStatus.Approved || i.Status == SupplierInvoiceStatus.Settled))
             .OrderBy(i => i.Id).ToList()
             .Select(i => new { Invoice = i, Posted = i.JournalId is null
-                ? null : db.Journals.FirstOrDefault(j => j.Id == i.JournalId) })
+                ? null : db.Journals.FirstOrDefault(j => j.Id == i.JournalId
+                    && j.TenantId == ec.TenantId && j.LegalEntityId == ec.EntityId) })
             .Where(x => (x.Posted?.EffectiveDate ?? x.Invoice.InvoiceDate) is { } posted
                 && posted >= from && posted <= to);
-        return invoices.Select(x => new ReconEntry(x.Invoice.JournalId, x.Invoice.Id, 0m,
+        var entries = invoices.Select(x => new ReconEntry(x.Invoice.JournalId, x.Invoice.Id, 0m,
             x.Invoice.AmountTotal, x.Invoice.Currency, "supplier_invoice")).ToList();
+
+        // the adjustment journal posts with no accounting date — EffectiveDate IS the approval
+        // date, the posting event. Currency follows the parent invoice (the GL labels unmarked
+        // lines BDT, the currency master default, so the fallback mirrors that side).
+        var adjustments = db.SupplierAdjustments
+            .Where(a => a.TenantId == ec.TenantId && a.LegalEntityId == ec.EntityId
+                && a.Status == SupplierAdjustmentStatus.Approved)
+            .OrderBy(a => a.Id).ToList()
+            .Select(a => new { Adjustment = a, Posted = a.JournalId is null
+                ? null : db.Journals.FirstOrDefault(j => j.Id == a.JournalId
+                    && j.TenantId == ec.TenantId && j.LegalEntityId == ec.EntityId) })
+            .Where(x => x.Posted is { } posted && posted.EffectiveDate >= from && posted.EffectiveDate <= to)
+            .ToList();
+        foreach (var x in adjustments)
+        {
+            var currency = db.SupplierInvoices
+                .FirstOrDefault(i => i.Id == x.Adjustment.InvoiceId
+                    && i.TenantId == ec.TenantId && i.LegalEntityId == ec.EntityId)?.Currency ?? "BDT";
+            var control = decimal.Round(x.Adjustment.AppliedAmount + x.Adjustment.TaxAmount, 2);
+            entries.Add(x.Adjustment.Kind == SupplierAdjustmentKind.Credit
+                ? new ReconEntry(x.Adjustment.JournalId, x.Adjustment.Id, control, 0m, currency, "supplier_adjustment")
+                : new ReconEntry(x.Adjustment.JournalId, x.Adjustment.Id, 0m, control, currency, "supplier_adjustment"));
+        }
+        return entries;
     }
 
     private DateOnly? InvoiceDateOf(string invoiceId) => db.Invoices
