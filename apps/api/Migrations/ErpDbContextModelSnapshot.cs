@@ -16,7 +16,7 @@ partial class ErpDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261128173518_AddFinanceDeepP2";
+    public override string LastMigrationId => "20261129070820_AddPoCurrencyQF3";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -8296,6 +8296,11 @@ partial class ErpDbContextModelSnapshot : ModelSnapshot
                     .IsRequired()
                     .HasColumnType("text")
                     .HasColumnName("created_by");
+
+                b.Property<string>("Currency")
+                    .IsRequired()
+                    .HasColumnType("text")
+                    .HasColumnName("currency");
 
                 b.Property<string>("LegalEntityId")
                     .IsRequired()
