@@ -456,3 +456,259 @@ export function fetchTaxAuditExport(token: string, schema: string, periodId: str
     { token },
   );
 }
+
+// --- FINANCE-deep P3 AP (019-026): supplier invoices, matching, payments, adjustments -------
+
+export type SupplierInvoiceLineRow = {
+  itemSku: string;
+  description: string;
+  qty: number;
+  unitPrice: number;
+  amount: number;
+  accountCode: string;
+};
+
+export type SupplierInvoiceRow = {
+  id: string;
+  supplierId: string;
+  supplierDocumentNo: string;
+  invoiceDate: string;
+  dueDate: string;
+  currency: string;
+  amountNet: number;
+  taxAmount: number;
+  amountTotal: number;
+  poId: string | null;
+  status: string;
+  taxResolution: string;
+  taxJurisdictionCode: string | null;
+  taxCodeCode: string | null;
+  taxFlagReason: string | null;
+  holdReason: string | null;
+  duplicateOfId: string | null;
+  duplicateOverrideReason: string | null;
+  duplicateOverrideBy: string | null;
+  journalId: string | null;
+  approvedBy: string | null;
+  settledAt: string | null;
+  lines: SupplierInvoiceLineRow[];
+};
+
+export type InvoiceMatchRow = {
+  id: string;
+  invoiceId: string;
+  poId: string;
+  qtyOrdered: number;
+  qtyAccepted: number;
+  qtyInvoiced: number;
+  qtyTolerancePct: number;
+  priceVariancePct: number;
+  priceTolerancePct: number;
+  result: string;
+  holdReason: string | null;
+};
+
+export type ProposalItemRow = {
+  invoiceId: string;
+  amount: number;
+  discountAmount: number;
+  dueDate: string;
+  currency: string;
+};
+
+export type ExclusionRow = { invoiceId: string; reason: string };
+
+export type PaymentProposalRow = {
+  id: string;
+  bankAccount: string;
+  status: string;
+  preparedBy: string;
+  createdAt: string;
+  approvedBy: string | null;
+  approvedAt: string | null;
+  emergencyReason: string | null;
+  items: ProposalItemRow[];
+  exclusions: ExclusionRow[];
+};
+
+export type PaymentInstructionRow = {
+  id: string;
+  proposalId: string;
+  invoiceId: string;
+  amount: number;
+  currency: string;
+  externalRef: string;
+  status: string;
+  providerReason: string | null;
+  emergency: boolean;
+  releasedBy: string;
+  releasedAt: string;
+};
+
+export type PaymentExceptionRow = {
+  id: string;
+  instructionId: string;
+  proposalId: string;
+  invoiceId: string;
+  amount: number;
+  providerReason: string;
+};
+
+export type SupplierAdjustmentRow = {
+  id: string;
+  invoiceId: string;
+  kind: string;
+  amount: number;
+  taxAmount: number;
+  appliedAmount: number;
+  unappliedAmount: number;
+  reason: string;
+  taxTreatmentOverride: string | null;
+  status: string;
+  journalId: string | null;
+  approvedBy: string | null;
+};
+
+export function fetchSupplierInvoices(token: string) {
+  return apiFetch<SupplierInvoiceRow[]>("/api/v1/supplier-invoices", { token });
+}
+
+export function fetchSupplierInvoice(token: string, id: string) {
+  return apiFetch<SupplierInvoiceRow>(`/api/v1/supplier-invoices/${encodeURIComponent(id)}`, { token });
+}
+
+export function captureSupplierInvoice(
+  token: string,
+  body: {
+    supplierId: string;
+    supplierDocumentNo: string;
+    invoiceDate: string;
+    dueDate?: string;
+    currency: string;
+    lines: { itemSku: string; description: string; qty: number; unitPrice: number; accountCode: string }[];
+    poId?: string;
+    taxCountry?: string;
+    taxFacts?: Record<string, string>;
+  },
+) {
+  // Idem-Key on capture creates (brief §2): a retried click replays, never double-captures
+  return apiFetch<SupplierInvoiceRow>("/api/v1/supplier-invoices", {
+    method: "POST",
+    body,
+    token,
+    headers: { "Idempotency-Key": crypto.randomUUID() },
+  });
+}
+
+export function matchSupplierInvoice(token: string, id: string, body: { qtyTolerancePct?: number; priceTolerancePct?: number }) {
+  return apiFetch<InvoiceMatchRow>(`/api/v1/supplier-invoices/${encodeURIComponent(id)}/matches`, {
+    method: "POST",
+    body,
+    token,
+  });
+}
+
+export function approveSupplierInvoice(token: string, id: string) {
+  return apiFetch<SupplierInvoiceRow>(`/api/v1/supplier-invoices/${encodeURIComponent(id)}/approvals`, {
+    method: "POST",
+    body: {},
+    token,
+  });
+}
+
+export function overrideDuplicateInvoice(token: string, id: string, body: { reason: string }) {
+  return apiFetch<SupplierInvoiceRow>(`/api/v1/supplier-invoices/${encodeURIComponent(id)}/duplicate-overrides`, {
+    method: "POST",
+    body,
+    token,
+  });
+}
+
+export function fetchPaymentProposals(token: string) {
+  return apiFetch<PaymentProposalRow[]>("/api/v1/payment-proposals", { token });
+}
+
+export function fetchPaymentProposal(token: string, id: string) {
+  return apiFetch<PaymentProposalRow>(`/api/v1/payment-proposals/${encodeURIComponent(id)}`, { token });
+}
+
+export function createPaymentProposal(token: string, body: { bankAccount: string; asOf?: string }) {
+  return apiFetch<PaymentProposalRow>("/api/v1/payment-proposals", {
+    method: "POST",
+    body,
+    token,
+    headers: { "Idempotency-Key": crypto.randomUUID() },
+  });
+}
+
+export function amendPaymentProposal(
+  token: string,
+  id: string,
+  body: { bankAccount?: string; addItemInvoiceId?: string; removeInvoiceId?: string },
+) {
+  return apiFetch<PaymentProposalRow>(`/api/v1/payment-proposals/${encodeURIComponent(id)}/amendments`, {
+    method: "POST",
+    body,
+    token,
+  });
+}
+
+export function revalidatePaymentProposal(token: string, id: string) {
+  return apiFetch<PaymentProposalRow>(`/api/v1/payment-proposals/${encodeURIComponent(id)}/revalidations`, {
+    method: "POST",
+    body: {},
+    token,
+  });
+}
+
+export function approvePaymentProposal(token: string, id: string) {
+  return apiFetch<PaymentProposalRow>(`/api/v1/payment-proposals/${encodeURIComponent(id)}/approvals`, {
+    method: "POST",
+    body: {},
+    token,
+  });
+}
+
+export function releasePaymentProposal(
+  token: string,
+  id: string,
+  body: { providerOutcome?: string; emergency?: boolean; reason?: string },
+) {
+  return apiFetch<PaymentProposalRow & { instructions: PaymentInstructionRow[]; exceptions: PaymentExceptionRow[] }>(
+    `/api/v1/payment-proposals/${encodeURIComponent(id)}/releases`,
+    // 025 AC1: the idempotency key makes a retried release return the SAME instructions/reference
+    { method: "POST", body, token, headers: { "Idempotency-Key": crypto.randomUUID() } },
+  );
+}
+
+export function fetchPaymentInstructions(token: string) {
+  return apiFetch<PaymentInstructionRow[]>("/api/v1/payment-instructions", { token });
+}
+
+export function fetchPaymentReconciliationExceptions(token: string) {
+  return apiFetch<PaymentExceptionRow[]>("/api/v1/payment-reconciliation-exceptions", { token });
+}
+
+export function fetchSupplierAdjustments(token: string) {
+  return apiFetch<SupplierAdjustmentRow[]>("/api/v1/supplier-adjustments", { token });
+}
+
+export function createSupplierAdjustment(
+  token: string,
+  body: { invoiceId: string; kind: string; amount: number; reason: string; taxTreatmentOverride?: string },
+) {
+  return apiFetch<SupplierAdjustmentRow>("/api/v1/supplier-adjustments", {
+    method: "POST",
+    body,
+    token,
+    headers: { "Idempotency-Key": crypto.randomUUID() },
+  });
+}
+
+export function approveSupplierAdjustment(token: string, id: string) {
+  return apiFetch<SupplierAdjustmentRow>(`/api/v1/supplier-adjustments/${encodeURIComponent(id)}/approvals`, {
+    method: "POST",
+    body: {},
+    token,
+  });
+}

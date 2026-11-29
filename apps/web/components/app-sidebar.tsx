@@ -84,6 +84,8 @@ export default function AppSidebar({
         { href: "finance/tax/jurisdictions", label: dict.nav.taxJurisdictions },
         { href: "finance/tax/workpapers", label: dict.nav.taxWorkpapers },
         { href: "finance/tax/monitors", label: dict.nav.taxMonitors },
+        { href: "finance/ap", label: dict.nav.apInvoices },
+        { href: "finance/payments", label: dict.nav.payments },
       ],
     },
     {

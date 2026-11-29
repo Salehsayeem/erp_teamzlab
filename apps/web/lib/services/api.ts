@@ -4,7 +4,7 @@ import { getDictionary, type Locale } from "@/lib/i18n";
 
 export type ApiResult<T> = { ok: true; data: T } | { ok: false; code: string; message: string };
 
-type ApiOptions = { method?: string; body?: unknown; token?: string | null };
+type ApiOptions = { method?: string; body?: unknown; token?: string | null; headers?: Record<string, string> };
 
 export const API_BASE = process.env.NEXT_PUBLIC_API_BASE ?? "http://localhost:5000";
 
@@ -45,7 +45,7 @@ function parseEnvelope<T>(json: unknown, fallbackCode: string): ApiResult<T> {
 
 export async function apiFetch<T>(path: string, opts: ApiOptions = {}): Promise<ApiResult<T>> {
   try {
-    const headers: Record<string, string> = { "X-Correlation-Id": crypto.randomUUID() };
+    const headers: Record<string, string> = { "X-Correlation-Id": crypto.randomUUID(), ...opts.headers };
     if (opts.token) headers.Authorization = `Bearer ${opts.token}`;
     if (opts.body !== undefined) headers["Content-Type"] = "application/json";
     const res = await fetch(API_BASE + path, {
