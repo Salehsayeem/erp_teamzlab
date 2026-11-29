@@ -15,6 +15,7 @@ public interface IAssetBooksService
     // projections + proposals (assets:read / assets:write gates in the controller)
     (object? data, string? code, string? message) Schedules(string assetId, string? bookCode);
     (object? data, string? code, string? message) ProposeLifeReassessment(CurrentUser user, string assetId, ProposeLifeReassessmentRequest request);
+    object ListLifeReassessments(string assetId); // P1 detail screen: pending/known reassessments
     (object? data, string? code, string? message) ApproveLifeReassessment(CurrentUser approver, string assetId, string reassessmentId);
     (object? data, string? code, string? message) CreateTaxProfile(CurrentUser user, string assetId, CreateAssetTaxProfileRequest request);
     object ListRuns();

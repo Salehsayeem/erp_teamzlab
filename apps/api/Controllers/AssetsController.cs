@@ -53,6 +53,15 @@ public sealed class AssetsController(IAssetService assets, IAssetBooksService bo
         return code is null ? (Envelope.OkBody(data!), 201) : (Envelope.FailBody(code, message!), ErrorStatus.StatusFor(code));
     });
 
+    [HttpGet("{id}/life-reassessments")]
+    public IResult ListLifeReassessments(string id)
+    {
+        var u = CurrentUser.From(HttpContext);
+        if (!u.Has("assets:read")) return Envelope.Fail("FORBIDDEN", "assets:read permission required.", 403);
+        if (assets.Detail(id).code == "ASSET_NOT_FOUND") return Envelope.Fail("ASSET_NOT_FOUND", "Fixed asset not found.", 404);
+        return Envelope.Ok<object>(books.ListLifeReassessments(id));
+    }
+
     [HttpPost("{id}/life-reassessments/{reassessmentId}/approvals")]
     public IResult ApproveLifeReassessment(string id, string reassessmentId)
     {

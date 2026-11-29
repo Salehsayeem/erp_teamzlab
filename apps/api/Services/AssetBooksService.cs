@@ -125,6 +125,11 @@ public sealed class AssetBooksService(
         return (ProjReassessment(lra, book.Code), null, null);
     }
 
+    public object ListLifeReassessments(string assetId) =>
+        books.AllBooks()
+            .SelectMany(b => books.ReassessmentsFor(assetId, b.Id))
+            .OrderBy(r => r.ProposedAt).Select(r => ProjReassessment(r, books.FindBook(r.BookId)?.Code ?? "")).ToList();
+
     public (object? data, string? code, string? message) ApproveLifeReassessment(
         CurrentUser approver, string assetId, string reassessmentId)
     {
