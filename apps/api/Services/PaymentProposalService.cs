@@ -140,7 +140,7 @@ public sealed class PaymentProposalService(
         var appliedCredits = adjustments.Where(a => a.Kind == SupplierAdjustmentKind.Credit).Sum(a => a.AppliedAmount);
         var appliedDebits = adjustments.Where(a => a.Kind == SupplierAdjustmentKind.Debit).Sum(a => a.AppliedAmount);
         return decimal.Round(invoice.AmountTotal - appliedCredits + appliedDebits
-            - EarlyPaymentDiscount(invoice, asOf), 2);
+            - EarlyPaymentDiscount(invoice, asOf), 2, MidpointRounding.AwayFromZero);
     }
 
     private HashSet<string> OpenProposalInvoiceIds() => Scoped<PaymentProposal>()
