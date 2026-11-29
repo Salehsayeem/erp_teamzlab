@@ -194,7 +194,8 @@ export default function ReceiptWorkbenchPage() {
                   // nothing honest to approve against, so the button renders only when the
                   // receipt is on the worklist (no fabricated synthetic row).
                   const candidate = rows?.find((r) => r.id === a.receiptCandidateId);
-                  return candidate && a.status === "Pending" ? (
+                  if (!candidate) return <span className="t-caption">{f.approveNotOnWorklist}</span>;
+                  return a.status === "Pending" ? (
                     <Button small onClick={() => { setModal({ kind: "approve", row: candidate, allocation: a }); setFormError(null); }}>
                       {f.approveAction}
                     </Button>

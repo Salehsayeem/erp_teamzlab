@@ -86,6 +86,8 @@ export default function PaymentsPage() {
     setBusy(false);
     setModal(null);
     if (!res.ok) { setBanner(`${f.actionFailed}: ${res.message}`); return; }
+    // review minor 2: the next release modal opens clean, not preselected with the stale outcome
+    setOutcome("");
     await load();
   }
 

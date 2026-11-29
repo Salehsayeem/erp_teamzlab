@@ -613,6 +613,17 @@ export function matchSupplierInvoice(token: string, id: string, body: { qtyToler
   });
 }
 
+// O-1: re-run the two-way match — re-issues the same deterministic match row and
+// refreshes/clears the hold. 409s AP_INVOICE_STATE_ERROR (open-proposal itemization
+// or past-capture states) and AP_MATCH_SOURCE_MISSING (no PO linkage).
+export function rematchSupplierInvoice(token: string, id: string, body: { qtyTolerancePct?: number; priceTolerancePct?: number }) {
+  return apiFetch<InvoiceMatchRow>(`/api/v1/supplier-invoices/${encodeURIComponent(id)}/rematches`, {
+    method: "POST",
+    body,
+    token,
+  });
+}
+
 export function approveSupplierInvoice(token: string, id: string) {
   return apiFetch<SupplierInvoiceRow>(`/api/v1/supplier-invoices/${encodeURIComponent(id)}/approvals`, {
     method: "POST",

@@ -4,12 +4,14 @@ import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { useParams } from "next/navigation";
 import { getDictionary, isLocale, type Locale } from "@/lib/i18n";
+import { fetchMe } from "@/lib/services/api";
 import {
   approveSupplierInvoice,
   fetchSupplierInvoice,
   fetchSupplierInvoiceMatch,
   matchSupplierInvoice,
   overrideDuplicateInvoice,
+  rematchSupplierInvoice,
   type InvoiceMatchRow,
   type SupplierInvoiceRow,
 } from "@/lib/services/finance";
@@ -18,6 +20,31 @@ import { fmtDay, fmtMoney, fmtNumber } from "@/lib/format";
 import { Badge, Button, ErrorState, Input, LoadingSkeleton, Modal, Table } from "@/components/uikit";
 
 type Phase = "loading" | "error" | "success";
+
+// resolve /me once so gated controls follow the mfg _lib idiom: null permissions
+// (unresolved) → disabled, never enabled by default; false → hidden.
+function usePermissions(token: string | null): string[] | null {
+  const [permissions, setPermissions] = useState<string[] | null>(null);
+  useEffect(() => {
+    if (!token) return;
+    let cancelled = false;
+    void fetchMe(token).then((res) => {
+      if (!cancelled && res.ok) setPermissions(res.data.permissions);
+    });
+    return () => { cancelled = true; };
+  }, [token]);
+  return permissions;
+}
+
+function hasPermission(permissions: string[] | null, perm: string): boolean | null {
+  if (permissions === null) return null;
+  return permissions.includes(perm) || permissions.includes("*");
+}
+
+function fill(template: string, values: Record<string, string>): string {
+  return Object.entries(values).reduce(
+    (acc, [key, value]) => acc.replaceAll(`{${key}}`, value), template);
+}
 
 // Supplier invoice detail (ERP-FINANCE-020/021/022): lines, the two-way match result and named
 // holds, tax provenance, and approval + duplicate-override behind a confirm modal — binding
@@ -33,8 +60,10 @@ export default function ApInvoiceDetailPage() {
   const [phase, setPhase] = useState<Phase>("loading");
   const [busy, setBusy] = useState(false);
   const [banner, setBanner] = useState<string | null>(null);
-  const [modal, setModal] = useState<"approve" | "override" | null>(null);
+  const [modal, setModal] = useState<"approve" | "override" | "rematch" | null>(null);
   const [overrideReason, setOverrideReason] = useState("");
+  const permissions = usePermissions(token);
+  const canRematch = hasPermission(permissions, "ap:write");
 
   const load = useCallback(async () => {
     if (!token || !params.id) return;
@@ -71,6 +100,19 @@ export default function ApInvoiceDetailPage() {
     setMatch(res.data);
     await load();
   }
+  async function doRematch() {
+    if (!token || !params.id) return;
+    setBusy(true);
+    setBanner(null);
+    const res = await rematchSupplierInvoice(token, params.id as string, {});
+    setBusy(false);
+    setModal(null);
+    if (!res.ok) { setBanner(`${d.actionFailed}: ${res.message}`); return; }
+    setMatch(res.data);
+    setBanner(d.rematchDone);
+    await load();
+  }
+
   async function doApprove() {
     if (!token || !params.id) return;
     setBusy(true);
@@ -173,6 +215,12 @@ export default function ApInvoiceDetailPage() {
                 <Button loading={busy} disabled={busy} onClick={() => void runMatch()}>{d.matchButton}</Button>
               </div>
             ) : null}
+            {invoice.poId && (invoice.status === "Matched" || invoice.status === "OnHold") && canRematch !== false ? (
+              <div style={{ marginBlockStart: 8 }}>
+                <Button variant="secondary" loading={busy} disabled={busy || canRematch === null}
+                  onClick={() => { setBanner(null); setModal("rematch"); }}>{d.rematchButton}</Button>
+              </div>
+            ) : null}
             {invoice.status === "Captured" || invoice.status === "Matched" ? (
               <div style={{ marginBlockStart: 8 }}>
                 <Button onClick={() => setModal("approve")}>{d.approve}</Button>
@@ -193,15 +241,16 @@ export default function ApInvoiceDetailPage() {
         </>
       ) : null}
       <Modal open={modal !== null} onClose={() => setModal(null)}
-        title={modal === "approve" ? d.approveTitle : d.overrideTitle} closeLabel={d.cancel}>
-        <p>{modal === "approve" ? d.approveBody : d.overrideBody}</p>
+        title={modal === "approve" ? d.approveTitle : modal === "rematch" ? d.matchTitle : d.overrideTitle}
+        closeLabel={d.cancel}>
+        <p>{modal === "approve" ? d.approveBody : modal === "rematch" ? fill(d.rematchBody, { id: invoice?.id ?? "" }) : d.overrideBody}</p>
         {modal === "override" ? (
           <Input id="override-reason" label={d.overrideReasonLabel} value={overrideReason}
             onChange={(e) => setOverrideReason(e.target.value)} />
         ) : null}
         <div>
           <Button loading={busy} disabled={busy}
-            onClick={() => void (modal === "approve" ? doApprove() : doOverride())}>{d.confirm}</Button>
+            onClick={() => void (modal === "approve" ? doApprove() : modal === "rematch" ? doRematch() : doOverride())}>{d.confirm}</Button>
         </div>
       </Modal>
     </div>
