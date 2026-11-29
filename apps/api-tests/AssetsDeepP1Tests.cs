@@ -94,6 +94,15 @@ public class AssetsDeepP1Tests : IClassFixture<TestApiFactory>
         return bookId;
     }
 
+    // fixture books are TAX-basis books (the Q-A1 cap leaves one corporate book, the seeded
+    // register) — fixtures therefore enroll their assets via a covering tax profile
+    private async Task SeedTaxProfile(string assetId, string bookCode)
+    {
+        var res = await PostAsync($"/api/v1/assets/{assetId}/tax-profiles",
+            new { bookCode, jurisdiction = "BD", profileVersion = $"TP-{bookCode}", effectiveFrom = "2026-01-01" }, Writer);
+        Assert.Equal(HttpStatusCode.Created, res.StatusCode);
+    }
+
     private async Task<JsonElement> Schedules(string assetId, string bookCode)
     {
         var res = await GetRawAsync($"/api/v1/assets/{assetId}/schedules?book={bookCode}", Writer);
@@ -162,8 +171,9 @@ public class AssetsDeepP1Tests : IClassFixture<TestApiFactory>
     public async Task Straight_Line_And_Reducing_Balance_Golden_Fixtures()
     {
         var slCode = $"SLG{_run}";
-        var slBook = await SeedBookWithPolicy(slCode, "corporate", "StraightLine", lifeMonths: 3);
+        var slBook = await SeedBookWithPolicy(slCode, "tax", "StraightLine", lifeMonths: 3);
         var slAsset = await SeedActiveAsset($"SLA-{_run}", 10m);
+        await SeedTaxProfile(slAsset, slCode);
         var sl = await Schedules(slAsset, slCode);
         var slLines = Lines(sl).EnumerateArray().ToList();
         Assert.Equal(3, slLines.Count);
@@ -199,8 +209,9 @@ public class AssetsDeepP1Tests : IClassFixture<TestApiFactory>
     public async Task Policy_Change_Is_Prospective_And_Versioned()
     {
         var code = $"PC{_run}";
-        var book = await SeedBookWithPolicy(code, "corporate", "StraightLine", lifeMonths: 60);
+        var book = await SeedBookWithPolicy(code, "tax", "StraightLine", lifeMonths: 60);
         var asset = await SeedActiveAsset($"PCA-{_run}", 60m);
+        await SeedTaxProfile(asset, code);
 
         var run = await PostAsync("/api/v1/assets/depreciation-runs",
             new { periodId = $"PC1-{_run}", book = code }, Checker, $"PC1-{_run}");
@@ -240,15 +251,17 @@ public class AssetsDeepP1Tests : IClassFixture<TestApiFactory>
     public async Task No_Schedule_Lines_Before_InService_Or_After_Disposal_Cutoff()
     {
         var code = $"CUT{_run}";
-        await SeedBookWithPolicy(code, "corporate", "StraightLine", lifeMonths: 60);
+        await SeedBookWithPolicy(code, "tax", "StraightLine", lifeMonths: 60);
 
-        // a draft asset has no in-service date → zero schedule lines
+        // a draft asset has no in-service date → zero schedule lines (checked on the corporate
+        // book, which carries no profile gate — the fixture book is tax)
         var draft = await SeedAsset($"DR-{_run}", 600m);
-        var draftSchedules = await Schedules(draft, code);
+        var draftSchedules = await Schedules(draft, "CORPORATE");
         Assert.Equal(0, Lines(draftSchedules).GetArrayLength());
 
         // an active asset has lines; disposal drops every unposted future line
         var asset = await SeedActiveAsset($"DC-{_run}", 600m);
+        await SeedTaxProfile(asset, code);
         var run = await PostAsync("/api/v1/assets/depreciation-runs",
             new { periodId = $"DC1-{_run}", book = code }, Checker, $"DC1-{_run}");
         Assert.Equal(HttpStatusCode.OK, run.StatusCode);
@@ -467,7 +480,7 @@ public class AssetsDeepP1Tests : IClassFixture<TestApiFactory>
     public async Task Book_And_Policy_Configuration_Validation()
     {
         var code = $"VAL{_run}";
-        var book = await SeedBookWithPolicy(code, "corporate", "StraightLine", lifeMonths: 60);
+        var book = await SeedBookWithPolicy(code, "tax", "StraightLine", lifeMonths: 60);
 
         // duplicate code → validation error
         var dup = await PostAsync("/api/v1/asset-books",

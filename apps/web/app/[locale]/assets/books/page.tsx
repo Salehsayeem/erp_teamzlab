@@ -24,7 +24,7 @@ export default function AssetBooksPage() {
   const [phase, setPhase] = useState<Phase>("loading");
   const [banner, setBanner] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const [form, setForm] = useState({ code: "", name: "", currency: "BDT", basis: "corporate" });
+  const [form, setForm] = useState({ code: "", name: "", currency: "BDT", basis: "tax" }); // corporate slot is taken by the seeded register book (Q-A1 cap)
   const [policy, setPolicy] = useState({ bookCode: "", method: "StraightLine", lifeMonths: "", rate: "", residualRate: "0", effectiveFrom: "" });
 
   const load = useCallback(async () => {

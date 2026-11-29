@@ -33,6 +33,11 @@ public sealed class AssetBooksService(
             return (null, "VALIDATION_ERROR", "Basis must be 'corporate' or 'tax' (ruling Q-A1: corporate + tax books).");
         if (books.FindBookByCode(request.Code) is not null)
             return (null, "VALIDATION_ERROR", $"A book with code '{request.Code}' already exists for this entity.");
+        // Q-A1 cap: ONE corporate-basis book (the seeded register book) — a second one's run
+        // would double-write the landed register columns, so the two-books-max is enforced here
+        if (request.Basis == "corporate" && books.AllBooks().Any(b => b.Basis == "corporate"))
+            return (null, "VALIDATION_ERROR",
+                "A corporate-basis book already exists; only one is permitted (ruling Q-A1: one corporate + tax books, and the register columns are keyed to the corporate book).");
         var book = new AssetBook(numbers.Next("abk"), ec.TenantId, ec.EntityId, request.Code, request.Name,
             request.Currency, request.Basis, user.Id, DateTimeOffset.UtcNow);
         books.AddBook(book);
