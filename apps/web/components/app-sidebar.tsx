@@ -92,6 +92,15 @@ export default function AppSidebar({
       ],
     },
     {
+      // ASSETS-deep (P1): register, depreciation runs, books — later slices extend this group
+      heading: dict.nav.groups.assets,
+      items: [
+        { href: "assets/register", label: dict.nav.assetRegister },
+        { href: "assets/depreciation", label: dict.nav.assetDepreciation },
+        { href: "assets/books", label: dict.nav.assetBooks },
+      ],
+    },
+    {
       heading: dict.nav.groups.people,
       items: [
         { href: "people/workers", label: dict.nav.workers },
