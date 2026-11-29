@@ -1,4 +1,5 @@
 using Erp.Api.Interfaces;
+using Microsoft.EntityFrameworkCore;
 
 namespace Erp.Api.Services;
 
@@ -29,7 +30,17 @@ public sealed class FiscalPeriodService(
         audit.Log(user, "create", "fiscal_period", period.Id,
             $"Period {period.Name} created ({period.StartDate:yyyy-MM-dd}..{period.EndDate:yyyy-MM-dd}, Open)");
         audit.Emit(user, "finance.period.created", new { periodId = period.Id, name = period.Name });
-        periods.Save();
+        try
+        {
+            periods.Save();
+        }
+        catch (DbUpdateException ex) when (ex.InnerException is Npgsql.PostgresException { SqlState: "23505" })
+        {
+            // backstop: two concurrent creates pass the name/range pre-checks and collide on the
+            // unique (tenant, entity, name) index — a loud 409, never a raw 500
+            return (null, "PERIOD_OVERLAP",
+                $"Period name {request.Name} already exists for this legal entity.");
+        }
         return (period, null, null);
     }
 
@@ -63,7 +74,18 @@ public sealed class FiscalPeriodService(
             $"Period {period.Name} closed by {user.Email}{(openTasks.Count > 0 ? $" with WAIVER over {openTasks.Count} unresolved task(s)" : "")}{(string.IsNullOrWhiteSpace(reason) ? "" : $" — {reason}")}");
         audit.Emit(user, "finance.period.closed",
             new { periodId = period.Id, name = period.Name, reason, waivedTaskIds = openTasks.Select(t => t.Id).ToArray() });
-        periods.Save();
+        try
+        {
+            periods.Save();
+        }
+        catch (DbUpdateConcurrencyException)
+        {
+            // P1 deferred race: a concurrent close-task resolution made the staged waiver's
+            // status-token UPDATE match ZERO rows — the stale close writes nothing and answers
+            // 409, never a 500; close evidence stays exactly as the winner left it
+            return (null, "CLOSE_TASK_STATE_ERROR",
+                $"Period {period.Name} close raced a concurrent close-task resolution; the stale close committed nothing — reload and retry.");
+        }
         return (period, null, null);
     }
 
