@@ -110,11 +110,11 @@ public class FinanceCarryoversTests : IClassFixture<TestApiFactory>
         new { itemSku = sku, description = $"{sku} description", qty, unitPrice = price, accountCode = account };
 
     private async Task<JsonElement> Capture(string supplierId, string documentNo, DateOnly invoiceDate,
-        object[] lines, string currency = "BDT", DateOnly? dueDate = null)
+        object[] lines, string currency = "BDT", DateOnly? dueDate = null, string? poId = null)
     {
         var res = await PostAsync("/api/v1/supplier-invoices",
             new { supplierId, supplierDocumentNo = documentNo, invoiceDate, currency, lines,
-                poId = (string?)null, taxCountry = (string?)null, taxFacts = (Dictionary<string, string>?)null,
+                poId, taxCountry = (string?)null, taxFacts = (Dictionary<string, string>?)null,
                 reverseCharge = false, dueDate = dueDate ?? invoiceDate.AddDays(30),
                 discountDays = 0, discountPct = 0m }, Fin);
         Assert.Equal(HttpStatusCode.Created, res.StatusCode);
@@ -565,6 +565,160 @@ public class FinanceCarryoversTests : IClassFixture<TestApiFactory>
         var body = await Json(res);
         Assert.False(body.GetProperty("success").GetBoolean());
         Assert.Equal("VALIDATION_ERROR", body.GetProperty("error").GetProperty("code").GetString());
+    }
+
+    // ---------------------------------------------------------------- round 2 (F1/M1/O-1/seed)
+
+    // F1 review finding: revalidate RE-PRICES items (record clones → delete+insert), so its new
+    // item rows must also carry the TenantId/LegalEntityId shadow columns — a revalidated batch
+    // used to land NULL-tenancy rows the create/amend paths no longer produce.
+    [Fact]
+    public async Task Revalidate_Stamp_Item_Tenancy_On_Repriced_Rows()
+    {
+        var (periodId, date) = await CreatePeriod(140, "f1");
+        var supplier = await CreateSupplier("f1");
+        var invId = await CreateApprovedPayable(supplier, "DOC-CO-F1-1", date, 60m);
+        var proposalId = await CreateProposal(date.AddDays(31));
+        await TrimBatchTo(proposalId, invId);
+
+        // revalidate re-derives and rewrites the item rows
+        Assert.Equal(HttpStatusCode.OK,
+            (await PostAsync($"/api/v1/payment-proposals/{proposalId}/revalidations", new { }, Fin)).StatusCode);
+
+        await using var conn = new NpgsqlConnection(_factory.ConnectionString);
+        await conn.OpenAsync();
+        await using var items = new NpgsqlCommand(
+            "SELECT count(*) FROM payment_proposal_items i JOIN payment_proposals p ON i.proposal_id = p.id " +
+            "WHERE p.id = $1 AND (i.tenant_id IS NULL OR i.legal_entity_id IS NULL)", conn);
+        items.Parameters.AddWithValue(proposalId);
+        Assert.Equal(0L, (long)(await items.ExecuteScalarAsync())!); // RED: revalidated rows NULL-tenanted
+    }
+
+    // M1 (ruled): the adjustment journal splits the applied amount across the invoice's line
+    // accounts proportional to each line's share of the invoice net — a multi-line correction
+    // used to land whole on Lines[0]'s account.
+    [Fact]
+    public async Task Adjustment_Journal_Splits_Applied_Across_Line_Accounts_Proportionally()
+    {
+        var (periodId, date) = await CreatePeriod(141, "m1");
+        var supplier = await CreateSupplier("m1");
+        var inv = await Capture(supplier, "DOC-CO-M1-1", date,
+            new[] { InvLine("SKU-CO-M1A", 1m, 300m, "5100"), InvLine("SKU-CO-M1B", 1m, 100m, "6100") });
+        var invId = inv.GetProperty("id").GetString()!;
+        Assert.Equal(HttpStatusCode.OK,
+            (await PostAsync($"/api/v1/supplier-invoices/{invId}/approvals", new { }, Admin)).StatusCode);
+
+        var creditId = await CreateCreditAdjustment(invId, 100m, "multi-line correction");
+        var approved = await PostAsync($"/api/v1/supplier-adjustments/{creditId}/approvals", new { }, Admin);
+        Assert.Equal(HttpStatusCode.OK, approved.StatusCode);
+        var approvedBody = (await Json(approved)).GetProperty("data");
+        Assert.Equal(100m, approvedBody.GetProperty("appliedAmount").GetDecimal());
+        var journalId = approvedBody.GetProperty("journalId").GetString()!;
+
+        var journals = await GetAsync("/api/v1/journals", Admin);
+        var lines = journals.GetProperty("data").EnumerateArray()
+            .Single(j => j.GetProperty("id").GetString() == journalId)
+            .GetProperty("lines").EnumerateArray().ToList();
+
+        // proportional shares: 300/400 → 75 on 5100, 100/400 → 25 on 6100; they sum to applied
+        Assert.Equal(75m, lines.Where(l => l.GetProperty("accountCode").GetString() == "5100")
+            .Sum(l => l.GetProperty("credit").GetDecimal()));
+        Assert.Equal(25m, lines.Where(l => l.GetProperty("accountCode").GetString() == "6100")
+            .Sum(l => l.GetProperty("credit").GetDecimal()));
+        var appliedCredits = lines
+            .Where(l => l.GetProperty("accountCode").GetString() is "5100" or "6100")
+            .Sum(l => l.GetProperty("credit").GetDecimal());
+        Assert.Equal(100m, appliedCredits);
+        Assert.Equal(100m, lines.Where(l => l.GetProperty("accountCode").GetString() == "2100")
+            .Sum(l => l.GetProperty("debit").GetDecimal()));
+    }
+
+    // O-1 (ruled): the zero-receipt hold gets its re-match path — receipts landing after capture
+    // are picked up by POST rematches, clearing the hold and refreshing the stored match.
+    [Fact]
+    public async Task Rematch_Clears_A_Hold_After_Goods_Arrive()
+    {
+        var (periodId, date) = await CreatePeriod(142, "o1");
+        var supplier = await CreateSupplier("o1");
+        PlantPo("PO-CO-O1-1", supplier, "SKU-CO-O1", 10m, 5m, withReceipt: false);
+        var inv = await Capture(supplier, "DOC-CO-O1-1", date,
+            new[] { InvLine("SKU-CO-O1", 20m, 5m) }, poId: "PO-CO-O1-1");
+        var invId = inv.GetProperty("id").GetString()!;
+
+        // initial match: nothing received yet → the zero-receipt hold
+        var matched = await PostAsync($"/api/v1/supplier-invoices/{invId}/matches", new { }, Fin);
+        Assert.Equal(HttpStatusCode.Created, matched.StatusCode);
+        var stored = await GetAsync($"/api/v1/supplier-invoices/{invId}", Fin);
+        Assert.Equal("OnHold", stored.GetProperty("data").GetProperty("status").GetString());
+
+        // goods arrive after capture; the re-match picks them up
+        PlantPoReceipt("PO-CO-O1-1-R2", "PO-CO-O1-1", "SKU-CO-O1", 20m);
+        var rematch = await PostAsync($"/api/v1/supplier-invoices/{invId}/rematches", new { }, Fin);
+        Assert.Equal(HttpStatusCode.OK, rematch.StatusCode); // RED: endpoint does not exist (404)
+        var rematchBody = await Json(rematch);
+        Assert.Equal("Matched", rematchBody.GetProperty("data").GetProperty("result").GetString());
+        stored = await GetAsync($"/api/v1/supplier-invoices/{invId}", Fin);
+        Assert.Equal("Matched", stored.GetProperty("data").GetProperty("status").GetString());
+        Assert.Null(stored.GetProperty("data").GetProperty("holdReason").GetString());
+
+        // the re-match is audited and idempotent: a second re-match recomputes the same state
+        var again = await PostAsync($"/api/v1/supplier-invoices/{invId}/rematches", new { }, Fin);
+        Assert.Equal(HttpStatusCode.OK, again.StatusCode);
+        Assert.Equal("Matched", (await Json(again)).GetProperty("data").GetProperty("result").GetString());
+    }
+
+    // O-1 guard: an invoice already itemized in an open payment proposal cannot re-match —
+    // 409 with the existing invoice-state code, never a silent amount change under a batch.
+    [Fact]
+    public async Task Rematch_Refuses_An_Invoice_Already_In_A_Proposal()
+    {
+        var (periodId, date) = await CreatePeriod(143, "o1p");
+        PlantSetting("finance.payment_approval_limit", "100000");
+        var supplier = await CreateSupplier("o1p");
+        var invId = await CreateApprovedPayable(supplier, "DOC-CO-O1P-1", date, 50m);
+        await CreateProposal(date.AddDays(31)); // sweeps the payable into an open batch
+
+        var rematch = await PostAsync($"/api/v1/supplier-invoices/{invId}/rematches", new { }, Fin);
+        Assert.Equal(HttpStatusCode.Conflict, rematch.StatusCode); // RED: endpoint does not exist (404)
+        Assert.Equal("AP_INVOICE_STATE_ERROR", (await Json(rematch)).GetProperty("error").GetProperty("code").GetString());
+    }
+
+    // Q-F6 maker shape (controller-directed): the finance checker can open the journals list —
+    // R-FIN2 currently lacks journals:read entirely.
+    [Fact]
+    public async Task Fin_Checker_Can_Read_The_Journal_List()
+    {
+        var list = await GetRawAsync("/api/v1/journals", FinMaker);
+        Assert.Equal(HttpStatusCode.OK, list.StatusCode); // RED: 403 before the permission grant
+        var body = await Json(list);
+        Assert.True(body.GetProperty("success").GetBoolean());
+        Assert.Equal(JsonValueKind.Array, body.GetProperty("data").ValueKind);
+    }
+
+    // ---------------------------------------------------------------- round 2 fixtures
+
+    // plant a RECEIVED purchase order (+ optional receipt) raw — the PO approval flow is PROC-owned
+    private void PlantPo(string poId, string supplierId, string sku, decimal qty, decimal price,
+        bool withReceipt = true)
+    {
+        using var db = new ErpDbContext(DbOptions);
+        var po = new Erp.Api.PurchaseOrder(poId, "T-001", "LE-001", supplierId, Erp.Api.PoStatus.Received,
+            Fin, DateTimeOffset.UtcNow);
+        po.Lines.Add(new Erp.Api.PoLine($"{poId}-L1", sku, $"{sku} probe item", qty, price));
+        db.PurchaseOrders.Add(po);
+        if (withReceipt)
+            db.Receipts.Add(new Erp.Api.Receipt($"{poId}-R1", "T-001", "LE-001", poId, sku, qty,
+                DateTimeOffset.UtcNow, Fin));
+        db.SaveChanges();
+    }
+
+    // a follow-up receipt landing after capture (the O-1 re-match trigger)
+    private void PlantPoReceipt(string receiptId, string poId, string sku, decimal qty)
+    {
+        using var db = new ErpDbContext(DbOptions);
+        db.Receipts.Add(new Erp.Api.Receipt(receiptId, "T-001", "LE-001", poId, sku, qty,
+            DateTimeOffset.UtcNow, Fin));
+        db.SaveChanges();
     }
 
     // P2 carryover: the publications List endpoint answers directly — the family's publication
