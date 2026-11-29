@@ -717,3 +717,297 @@ export function approveSupplierAdjustment(token: string, id: string) {
     token,
   });
 }
+
+// --- FINANCE-deep P4 — AR close (028/029/030/018/012) -------------------------
+
+export type CreditNoteRow = {
+  id: string;
+  invoiceId: string;
+  reason: string;
+  subTotal: number;
+  taxTotal: number;
+  total: number;
+  currency: string;
+  status: string;
+  journalId: string | null;
+  signedImpact: number;
+  createdBy: string;
+  createdAt: string;
+};
+
+export type CancellationRow = {
+  id: string;
+  invoiceId: string;
+  reason: string;
+  total: number;
+  currency: string;
+  journalId: string;
+  signedImpact: number;
+  cancelledBy: string;
+  createdAt: string;
+};
+
+export type CorrectionHistory = {
+  invoiceId: string;
+  creditNotes: CreditNoteRow[];
+  cancellations: CancellationRow[];
+};
+
+export type UnappliedCashRow = {
+  id: string;
+  customerId: string | null;
+  bankRef: string;
+  amount: number;
+  currency: string;
+  valueDate: string;
+  channel: string;
+  applied: number;
+  unapplied: number;
+};
+
+export type ReceiptAllocationRow = {
+  id: string;
+  kind: string;
+  receiptCandidateId: string;
+  invoiceId: string | null;
+  targetRef: string | null;
+  amount: number;
+  currency: string;
+  amountSettled: number | null;
+  settledCurrency: string | null;
+  rateUsed: number | null;
+  exchangeDifference: number | null;
+  reason: string;
+  status: string;
+  preparedBy: string;
+  approvedBy: string | null;
+  journalId: string | null;
+  createdAt: string;
+};
+
+export type ReconCurrencyTotal = { currency: string; debit: number; credit: number };
+
+export type GlReconBatch = {
+  id: string;
+  subledger: string;
+  controlAccount: string;
+  periodId: string;
+  status: string;
+  exceptionCount: number;
+  subledgerTotals: ReconCurrencyTotal[];
+  glTotals: ReconCurrencyTotal[];
+  preparedBy: string;
+  createdAt: string;
+  reconciledBy: string | null;
+  reconciledAt: string | null;
+};
+
+export type GlReconExceptionRow = {
+  id: string;
+  kind: string;
+  sourceId: string;
+  amount: number;
+  currency: string;
+  note: string;
+};
+
+export type GlReconDetail = { batch: GlReconBatch; exceptions: GlReconExceptionRow[] };
+
+export type RecurringTemplateRow = {
+  id: string;
+  name: string;
+  memo: string;
+  startPeriod: string;
+  version: number;
+  status: string;
+  createdBy: string;
+  approvedBy: string | null;
+};
+
+export type GenerationRow = {
+  id: string;
+  templateId: string;
+  templateVersion: number;
+  periodKey: string;
+  scheduledDate: string;
+  status: string;
+  journalId: string | null;
+  note: string | null;
+};
+
+export type GenerationResult = {
+  templateId: string;
+  templateVersion: number;
+  createdDrafts: number;
+  held: number;
+  skipped: number;
+  generations: GenerationRow[];
+};
+
+export type JournalLineInputRow = { accountCode: string; accountName: string; debit: number; credit: number };
+
+export type InvoiceRow = {
+  id: string;
+  customerId: string;
+  status: string;
+  currency: string;
+  invoiceDate: string;
+  total: number;
+};
+
+export function fetchInvoicesForAr(token: string, customerId?: string) {
+  const qs = customerId ? `?customerId=${encodeURIComponent(customerId)}` : "";
+  return apiFetch<InvoiceRow[]>(`/api/v1/invoices${qs}`, { token });
+}
+
+export function fetchCreditNotes(token: string, invoiceId?: string) {
+  const qs = invoiceId ? `?invoiceId=${encodeURIComponent(invoiceId)}` : "";
+  return apiFetch<CreditNoteRow[]>(`/api/v1/credit-notes${qs}`, { token });
+}
+
+export function createCreditNote(token: string, invoiceId: string, body: { reason: string; amount?: number }) {
+  return apiFetch<CreditNoteRow>(`/api/v1/invoices/${encodeURIComponent(invoiceId)}/credit-notes`, {
+    method: "POST",
+    body,
+    token,
+  });
+}
+
+export function approveCreditNote(token: string, invoiceId: string, noteId: string) {
+  return apiFetch<CreditNoteRow>(
+    `/api/v1/invoices/${encodeURIComponent(invoiceId)}/credit-notes/${encodeURIComponent(noteId)}/approvals`,
+    { method: "POST", body: {}, token },
+  );
+}
+
+export function cancelInvoice(token: string, invoiceId: string, body: { reason: string }) {
+  return apiFetch<CancellationRow>(`/api/v1/invoices/${encodeURIComponent(invoiceId)}/cancellations`, {
+    method: "POST",
+    body,
+    token,
+  });
+}
+
+export function fetchUnappliedCash(token: string) {
+  return apiFetch<UnappliedCashRow[]>("/api/v1/receipt-candidates/unapplied", { token });
+}
+
+export function fetchAllocationLedger(token: string, receiptId: string) {
+  return apiFetch<ReceiptAllocationRow[]>(
+    `/api/v1/receipt-candidates/${encodeURIComponent(receiptId)}/allocations`,
+    { token },
+  );
+}
+
+export function createAllocation(
+  token: string,
+  receiptId: string,
+  body: { invoiceId: string; amount?: number; reason?: string },
+) {
+  return apiFetch<ReceiptAllocationRow>(
+    `/api/v1/receipt-candidates/${encodeURIComponent(receiptId)}/allocations`,
+    { method: "POST", body, token },
+  );
+}
+
+export function approveAllocation(token: string, receiptId: string, allocationId: string) {
+  return apiFetch<ReceiptAllocationRow>(
+    `/api/v1/receipt-candidates/${encodeURIComponent(receiptId)}/allocations/${encodeURIComponent(allocationId)}/approvals`,
+    { method: "POST", body: {}, token },
+  );
+}
+
+export function createApplication(token: string, receiptId: string, body: { reason: string; amount?: number }) {
+  return apiFetch<ReceiptAllocationRow>(
+    `/api/v1/receipt-candidates/${encodeURIComponent(receiptId)}/applications`,
+    { method: "POST", body, token },
+  );
+}
+
+export function approveApplication(token: string, receiptId: string, applicationId: string) {
+  return apiFetch<ReceiptAllocationRow>(
+    `/api/v1/receipt-candidates/${encodeURIComponent(receiptId)}/applications/${encodeURIComponent(applicationId)}/approvals`,
+    { method: "POST", body: {}, token },
+  );
+}
+
+export function createRefund(token: string, receiptId: string, body: { reason: string; amount?: number }) {
+  return apiFetch<ReceiptAllocationRow>(
+    `/api/v1/receipt-candidates/${encodeURIComponent(receiptId)}/refunds`,
+    { method: "POST", body, token },
+  );
+}
+
+export function approveRefund(token: string, receiptId: string, refundId: string) {
+  return apiFetch<ReceiptAllocationRow>(
+    `/api/v1/receipt-candidates/${encodeURIComponent(receiptId)}/refunds/${encodeURIComponent(refundId)}/approvals`,
+    { method: "POST", body: {}, token },
+  );
+}
+
+export function fetchGlReconciliations(token: string) {
+  return apiFetch<GlReconBatch[]>("/api/v1/gl-reconciliations", { token });
+}
+
+export function fetchGlReconciliation(token: string, batchId: string) {
+  return apiFetch<GlReconDetail>(`/api/v1/gl-reconciliations/${encodeURIComponent(batchId)}`, { token });
+}
+
+export function createGlReconciliation(
+  token: string,
+  body: { subledger: string; controlAccount: string; periodId: string },
+) {
+  return apiFetch<GlReconBatch>("/api/v1/gl-reconciliations", { method: "POST", body, token });
+}
+
+export function markGlReconciled(token: string, batchId: string) {
+  return apiFetch<GlReconBatch>(`/api/v1/gl-reconciliations/${encodeURIComponent(batchId)}/mark-reconciled`, {
+    method: "POST",
+    body: {},
+    token,
+  });
+}
+
+export function fetchRecurringTemplates(token: string) {
+  return apiFetch<RecurringTemplateRow[]>("/api/v1/recurring-journal-templates", { token });
+}
+
+export function fetchRecurringGenerations(token: string, templateId: string) {
+  return apiFetch<GenerationRow[]>(
+    `/api/v1/recurring-journal-templates/${encodeURIComponent(templateId)}/generations`,
+    { token },
+  );
+}
+
+export function createRecurringTemplate(
+  token: string,
+  body: { name: string; memo: string; lines: JournalLineInputRow[]; startPeriod: string },
+) {
+  return apiFetch<RecurringTemplateRow>("/api/v1/recurring-journal-templates", { method: "POST", body, token });
+}
+
+export function approveRecurringTemplate(token: string, templateId: string) {
+  return apiFetch<RecurringTemplateRow>(
+    `/api/v1/recurring-journal-templates/${encodeURIComponent(templateId)}/approvals`,
+    { method: "POST", body: {}, token },
+  );
+}
+
+export function generateRecurring(token: string, templateId: string, periods: string[]) {
+  return apiFetch<GenerationResult>(
+    `/api/v1/recurring-journal-templates/${encodeURIComponent(templateId)}/generations`,
+    { method: "POST", body: { periods }, token },
+  );
+}
+
+export function createJournal(token: string, body: { memo: string; lines: JournalLineInputRow[]; date?: string }) {
+  return apiFetch<{ id: string }>("/api/v1/journals", { method: "POST", body, token });
+}
+
+export function approveJournal(token: string, journalId: string) {
+  return apiFetch<unknown>(`/api/v1/journals/${encodeURIComponent(journalId)}/approvals`, {
+    method: "POST",
+    body: {},
+    token,
+  });
+}

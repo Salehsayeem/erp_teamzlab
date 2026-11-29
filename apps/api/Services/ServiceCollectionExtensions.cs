@@ -145,6 +145,11 @@ public static class ServiceCollectionExtensions
         services.AddScoped<IPaymentProposalService, PaymentProposalService>();
         services.AddScoped<IPaymentProvider, PaymentProviderStub>();
         services.AddScoped<ISupplierAdjustmentService, SupplierAdjustmentService>();
+        // FINANCE-deep P4 — AR close (028 credit notes/cancellations, 029 allocation,
+        // 030 apply/refund, 018 GL reconciliation, 012 recurring templates)
+        services.AddScoped<IArCloseService, ArCloseService>();
+        services.AddScoped<IGlReconciliationService, GlReconciliationService>();
+        services.AddScoped<IRecurringJournalService, RecurringJournalService>();
         return services;
     }
 }

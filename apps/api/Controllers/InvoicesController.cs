@@ -9,8 +9,62 @@ namespace Erp.Api.Controllers;
 // surface; everything else lives under /invoices and /adjustments.
 [ApiController]
 [Route("api/v1")]
-public sealed class InvoicesController(IInvoiceService invoices, ICollectionService collections, ISalesDeliveryService delivery) : ControllerBase
+public sealed class InvoicesController(IInvoiceService invoices, ICollectionService collections, ISalesDeliveryService delivery, IArCloseService arClose) : ControllerBase
 {
+    // --- FINANCE-deep P4 (ERP-FINANCE-028): credit notes + cancellations — the correction
+    // --- documents for an ISSUED invoice. FINANCE owns the document + its journal (Q-F8);
+    // --- SALES refund/rebate records stay untouched. Additive subroutes only.
+
+    // 028 AC1: the credit-note side of the two histories — signed impacts + provenance
+    [HttpGet("credit-notes")]
+    public IResult ListCreditNotes([FromQuery] string? invoiceId)
+    {
+        var u = CurrentUser.From(HttpContext);
+        if (!u.Has("ar:write")) return Envelope.Fail("FORBIDDEN", "ar:write permission required.", 403);
+        return Envelope.Ok<object>(arClose.ListCreditNotes(invoiceId));
+    }
+
+    // 028: correction history of one invoice — credit notes + cancellations with signed impacts
+    [HttpGet("invoices/{id}/credit-notes")]
+    public IResult CreditNoteHistory(string id)
+    {
+        var u = CurrentUser.From(HttpContext);
+        if (!u.Has("ar:write")) return Envelope.Fail("FORBIDDEN", "ar:write permission required.", 403);
+        var (data, code, message) = arClose.InvoiceCorrectionHistory(id);
+        return code is null ? Envelope.Ok<object>(data!) : Envelope.Fail(code, message!, ErrorStatus.StatusFor(code));
+    }
+
+    // 028 AC1/AC2: the credit note references its source invoice and carries the configured
+    // correction reason + its own CRN numbering; issuance is maker-checked (approvals below)
+    [HttpPost("invoices/{id}/credit-notes")]
+    public IResult CreateCreditNote(string id, CreateCreditNoteRequest request) => Idem.Wrap(HttpContext, request, () =>
+    {
+        var u = CurrentUser.From(HttpContext);
+        if (!u.Has("ar:write")) return (Envelope.FailBody("FORBIDDEN", "ar:write permission required."), 403);
+        var (note, code, message) = arClose.CreateCreditNote(u, id, request);
+        return code is null ? (Envelope.OkBody(note!), 201) : (Envelope.FailBody(code, message!), ErrorStatus.StatusFor(code));
+    });
+
+    // issuance: invoices:approve, approver ≠ preparer — posts the balanced correction journal
+    [HttpPost("invoices/{id}/credit-notes/{noteId}/approvals")]
+    public IResult ApproveCreditNote(string id, string noteId) => Idem.Wrap(HttpContext, payload: null, () =>
+    {
+        var u = CurrentUser.From(HttpContext);
+        if (!u.Has("invoices:approve")) return (Envelope.FailBody("FORBIDDEN", "invoices:approve permission required."), 403);
+        var (note, code, message) = arClose.ApproveCreditNote(u, id, noteId);
+        return code is null ? (Envelope.OkBody(note!), 200) : (Envelope.FailBody(code, message!), ErrorStatus.StatusFor(code));
+    });
+
+    // 028: the legally configured cancellation document — one per issued invoice, own numbering
+    [HttpPost("invoices/{id}/cancellations")]
+    public IResult Cancel(string id, CreateCancellationRequest request) => Idem.Wrap(HttpContext, request, () =>
+    {
+        var u = CurrentUser.From(HttpContext);
+        if (!u.Has("ar:write")) return (Envelope.FailBody("FORBIDDEN", "ar:write permission required."), 403);
+        var (cancellation, code, message) = arClose.CancelInvoice(u, id, request);
+        return code is null ? (Envelope.OkBody(cancellation!), 201) : (Envelope.FailBody(code, message!), ErrorStatus.StatusFor(code));
+    });
+
     // drafts are drafted from the order — the editor side of the 043 separation
     [HttpPost("sales-orders/{soId}/invoice-drafts")]
     public IResult Draft(string soId, CreateInvoiceDraftRequest request) => Idem.Wrap(HttpContext, request, () =>

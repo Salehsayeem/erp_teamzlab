@@ -86,6 +86,9 @@ export default function AppSidebar({
         { href: "finance/tax/monitors", label: dict.nav.taxMonitors },
         { href: "finance/ap", label: dict.nav.apInvoices },
         { href: "finance/payments", label: dict.nav.payments },
+        { href: "finance/ar", label: dict.nav.arDocuments },
+        { href: "finance/receipts", label: dict.nav.receiptWorkbench },
+        { href: "finance/gl-reconciliation", label: dict.nav.glRecon },
       ],
     },
     {
