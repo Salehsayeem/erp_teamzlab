@@ -45,13 +45,16 @@ public sealed class AssetsRepository(ErpDbContext db, EntityContext ec) : IAsset
 
     public AssetEvent? FindEvent(string eventId) => EventsScoped().FirstOrDefault(e => e.Id == eventId);
 
+    public List<AssetEvent> EventsFor(string assetId) =>
+        EventsScoped().Where(e => e.AssetId == assetId).OrderBy(e => e.At).ThenBy(e => e.Id).ToList();
+
     public AssetEvent? FindPendingEvent(string assetId, string eventType) =>
         EventsScoped().FirstOrDefault(e => e.AssetId == assetId && e.EventType == eventType && e.JournalId == "");
 
     public void AddRun(DepreciationRun run) => db.DepreciationRuns.Add(run);
 
-    public bool DepreciationPeriodAlreadyPosted(string periodId) =>
-        RunsScoped().Any(r => r.PeriodId == periodId);
+    public bool DepreciationPeriodAlreadyPosted(string bookId, string periodId) =>
+        RunsScoped().Any(r => r.BookId == bookId && r.PeriodId == periodId);
 
     // locations live in the shared inventory table — the same entity-scoped rule, plus a
     // tenant-wide probe so a cross-entity destination can be answered 409, not 404 (R8b)

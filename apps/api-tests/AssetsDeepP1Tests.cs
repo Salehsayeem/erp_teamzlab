@@ -227,11 +227,11 @@ public class AssetsDeepP1Tests : IClassFixture<TestApiFactory>
         var oldVersionLine = LineFor(after, gapMonth);
         Assert.StartsWith("policy:2026-01-01", oldVersionLine.GetProperty("methodVersion").GetString());
 
-        // from the new effective date the schedule recalculates under the 24-month version
-        // on the remaining basis: (60 − 1.00) / 24 = 2.46
+        // from the new effective date the schedule recalculates under the 24-month version on
+        // what is left after the posted AND the still-planned v1 line: (60 − 1.00 − 1.00) / 24 = 2.42
         var newLine = LineFor(after, "2027-01");
         Assert.StartsWith("policy:2027-01-01", newLine.GetProperty("methodVersion").GetString());
-        Assert.Equal(2.46m, newLine.GetProperty("amount").GetDecimal());
+        Assert.Equal(2.42m, newLine.GetProperty("amount").GetDecimal());
         Assert.False(newLine.GetProperty("posted").GetBoolean());
     }
 
@@ -285,7 +285,7 @@ public class AssetsDeepP1Tests : IClassFixture<TestApiFactory>
         Assert.Equal(HttpStatusCode.Created, propose.StatusCode);
         var proposed = (await Json(propose)).GetProperty("data");
         Assert.Equal("Pending", proposed.GetProperty("status").GetString());
-        Assert.Equal(60, proposed.GetProperty("prior").GetProperty("usefulLifeMonths").GetInt32());
+        Assert.Equal(60, proposed.GetProperty("priorUsefulLifeMonths").GetInt32());
         var lraId = proposed.GetProperty("id").GetString()!;
 
         // maker-checker: the proposer cannot approve
@@ -323,8 +323,10 @@ public class AssetsDeepP1Tests : IClassFixture<TestApiFactory>
             (await PostAsync($"/api/v1/assets/{asset}/life-reassessments/{lraId}/approvals", new { }, Checker)).StatusCode);
     }
 
-    // 050 AC2: no profile or an expired profile is a VALIDATION error on the tax run —
-    // never a silent substitution with the corporate book.
+    // 050 AC2: book-specific processing of an asset without a covering profile is a validation
+    // error — never a silent substitution with the corporate book. A tax run only processes
+    // ENROLLED assets (any profile row); an enrolled asset whose profile does not cover the
+    // run date is rejected by name.
     [Fact]
     public async Task Tax_Run_Without_Active_Profile_Rejected_Never_Corporate_Substitution()
     {
@@ -334,12 +336,19 @@ public class AssetsDeepP1Tests : IClassFixture<TestApiFactory>
 
         var journalsBefore = (await GetAsync("/api/v1/journals", Checker)).GetProperty("data").GetArrayLength();
 
-        var missing = await PostAsync("/api/v1/assets/depreciation-runs",
-            new { periodId = $"TXM1-{_run}", book = code }, Checker);
+        // no profile at all: per-asset book processing is a validation error (050 AC2 / 042 edge)
+        var missing = await GetRawAsync($"/api/v1/assets/{asset}/schedules?book={code}", Writer);
         Assert.Equal(HttpStatusCode.BadRequest, missing.StatusCode);
         Assert.Equal("TAX_PROFILE_MISSING", (await Json(missing)).GetProperty("error").GetProperty("code").GetString());
 
-        // a profile that only becomes effective next year does not cover this run either
+        // a run has nothing enrolled — nothing posts, and the corporate amounts are NOT borrowed
+        var emptyRun = await PostAsync("/api/v1/assets/depreciation-runs",
+            new { periodId = $"TXM1-{_run}", book = code }, Checker);
+        Assert.Equal(HttpStatusCode.Conflict, emptyRun.StatusCode);
+        Assert.Equal("DEPRECIATION_NOTHING_TO_POST", (await Json(emptyRun)).GetProperty("error").GetProperty("code").GetString());
+
+        // a profile that only becomes effective next year ENROLLS the asset but does not cover
+        // this run — the run names it expired instead of substituting
         var futureProfile = await PostAsync($"/api/v1/assets/{asset}/tax-profiles",
             new { bookCode = code, jurisdiction = "BD", profileVersion = $"TXF-{_run}",
                   effectiveFrom = "2027-01-01" }, Writer);
@@ -421,11 +430,12 @@ public class AssetsDeepP1Tests : IClassFixture<TestApiFactory>
             new { periodId = $"U16-{_run}", book = "CORPORATE" }, Maker2);
         Assert.Equal(HttpStatusCode.Forbidden, run.StatusCode);
 
-        // propose (assets:write) works for U-016; approve (assets:approve) does not
+        // propose (assets:write) is open to makers; a DIFFERENT user without assets:approve
+        // is 403 on the approval (U-016 approving its own proposal would trip maker-checker first)
         var asset = await SeedActiveAsset($"U16A-{_run}", 600m);
         var propose = await PostAsync($"/api/v1/assets/{asset}/life-reassessments",
             new { effectiveFrom = "2026-12-01", usefulLifeMonths = 12, residualRate = 0m,
-                  reason = "Usage change" }, Maker2);
+                  reason = "Usage change" }, Writer);
         Assert.Equal(HttpStatusCode.Created, propose.StatusCode);
         var lraId = (await Json(propose)).GetProperty("data").GetProperty("id").GetString()!;
         var approve = await PostAsync($"/api/v1/assets/{asset}/life-reassessments/{lraId}/approvals", new { }, Maker2);

@@ -28,6 +28,9 @@ public static class ErrorStatus
         // FINANCE-deep P4 — brief-pinned 400: allocation against a closed/reversed/wrong-customer
         // invoice (029 AC2) is a request-shaped target-identity failure
         "ALLOCATION_TARGET_INVALID" => 400,
+        // ASSETS-deep P1 — brief-pinned 400s (050 AC2): a missing or expired tax profile is a
+        // validation error, never a silent accounting-book substitution
+        "TAX_PROFILE_MISSING" or "TAX_PROFILE_EXPIRED" => 400,
         "FORBIDDEN" or "DELEGATION_SCOPE_DENIED" or "DISPOSITION_SOD_ERROR" => 403,
         _ when code.EndsWith("_NOT_FOUND", StringComparison.Ordinal) => 404,
         _ => 409,
