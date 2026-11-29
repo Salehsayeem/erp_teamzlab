@@ -16,7 +16,7 @@ partial class ErpDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261129081225_AddFinanceDeepP4";
+    public override string LastMigrationId => "20261129140228_AddPaymentProposalAsOf";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -8107,6 +8107,10 @@ partial class ErpDbContextModelSnapshot : ModelSnapshot
                 b.Property<string>("ApprovedBy")
                     .HasColumnType("text")
                     .HasColumnName("approved_by");
+
+                b.Property<DateOnly?>("AsOf")
+                    .HasColumnType("date")
+                    .HasColumnName("as_of");
 
                 b.Property<string>("BankAccount")
                     .IsRequired()

@@ -60,10 +60,11 @@ public record PaymentProposalItem(string InvoiceId, decimal Amount, decimal Disc
 
 // 023/024 — the payment batch. Status is an EF concurrency token: any beneficiary/amount/
 // membership change resets (or invalidates) approval, and a stale release/approve writes ZERO rows.
+// AsOf is the persisted scan anchor (M5 carryover): null only for rows created before the column.
 public record PaymentProposal(string Id, string TenantId, string LegalEntityId, string BankAccount,
     PaymentProposalStatus Status, string PreparedBy, DateTimeOffset CreatedAt,
     string? ApprovedBy = null, DateTimeOffset? ApprovedAt = null, string? EmergencyReason = null,
-    string? EmergencyBy = null, DateTimeOffset? EmergencyAt = null)
+    string? EmergencyBy = null, DateTimeOffset? EmergencyAt = null, DateOnly? AsOf = null)
 {
     public List<PaymentProposalItem> Items { get; set; } = [];
 }
