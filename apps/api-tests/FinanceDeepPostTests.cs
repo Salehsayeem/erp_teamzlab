@@ -99,6 +99,26 @@ public class FinanceDeepPostTests : IClassFixture<TestApiFactory>
         db.SaveChanges();
     }
 
+    // plant the AP adjustment leg (026): the approval journal exactly as SupplierAdjustmentService
+    // posts it — Credit = Dr 2100 applied / Cr expense; Debit = Dr expense / Cr 2100 applied —
+    // plus the Approved adjustment document linked to it.
+    private async Task PlantApprovedAdjustment(string adjustmentId, string invoiceId,
+        Erp.Api.SupplierAdjustmentKind kind, decimal applied, DateOnly date)
+    {
+        await using var db = new ErpDbContext(DbOptions);
+        var at = new DateTimeOffset(date.ToDateTime(new TimeOnly(9, 0)), TimeSpan.Zero);
+        var lines = kind == Erp.Api.SupplierAdjustmentKind.Credit
+            ? new Erp.Api.JournalLine[] { new("2100", "Accounts Payable", applied, 0m), new("5100", "Fixture Expense", 0m, applied) }
+            : new Erp.Api.JournalLine[] { new("2100", "Accounts Payable", 0m, applied), new("5100", "Fixture Expense", applied, 0m) };
+        var jid = $"J-POST-{adjustmentId}";
+        db.Journals.Add(new Erp.Api.Journal(jid, "T-001", "LE-001", Erp.Api.JournalStatus.Posted,
+            $"Supplier adjustment fixture {adjustmentId}", lines, at, Fin, accountingDate: date));
+        db.SupplierAdjustments.Add(new Erp.Api.SupplierAdjustment(adjustmentId, "T-001", "LE-001", invoiceId,
+            kind, applied, 0m, applied, 0m, "fixture correction", null,
+            Erp.Api.SupplierAdjustmentStatus.Approved, Fin, at, Fin, at, jid));
+        db.SaveChanges();
+    }
+
     // a posted GL-only line on the AP control with no subledger document behind it
     private async Task<string> PlantManualApJournal(string journalId, DateOnly date, decimal debit, decimal credit)
     {
@@ -143,6 +163,36 @@ public class FinanceDeepPostTests : IClassFixture<TestApiFactory>
         Assert.Equal(1500m, BdtCredit(body.GetProperty("subledgerTotals")));
         Assert.Equal(1500m, BdtCredit(body.GetProperty("glTotals")));
         Assert.Equal(0m, BdtDebit(body.GetProperty("glTotals"))); // 5100/1450 lines are not control lines
+
+        var reconciled = await PostAsync($"/api/v1/gl-reconciliations/{body.GetProperty("id").GetString()}/mark-reconciled",
+            new { }, Admin);
+        Assert.Equal(HttpStatusCode.OK, reconciled.StatusCode);
+        Assert.Equal("Reconciled", (await Json(reconciled)).GetProperty("data").GetProperty("status").GetString());
+    }
+
+    // (fix round 1) the AP leg owns its correction family too: 026 adjustments post Dr/Cr 2100
+    // at approval — without an adjustment leg the control line is mislabeled gl_unmatched and
+    // every period containing a real adjustment blocks mark-reconciled forever. Credit (Dr) and
+    // Debit (Cr) legs both explain their GL lines and the batch reconciles clean.
+    [Fact]
+    public async Task Ap_Adjustment_Legs_Reconcile_With_The_Control_Account()
+    {
+        var (periodId, date) = await CreatePeriod(124, "apa");
+        await PlantApprovedPayable("APV-POST-APA-1", 1000m, 100m, date); // Cr 2100 1100
+        await PlantApprovedAdjustment("SAD-POST-APA-C", "APV-POST-APA-1",
+            Erp.Api.SupplierAdjustmentKind.Credit, 200m, date); // Dr 2100 200 (credit note-down)
+        await PlantApprovedAdjustment("SAD-POST-APA-D", "APV-POST-APA-1",
+            Erp.Api.SupplierAdjustmentKind.Debit, 50m, date); // Cr 2100 50 (debit re-bill)
+
+        var batch = await PostAsync("/api/v1/gl-reconciliations",
+            new { subledger = "AP", controlAccount = "2100", periodId }, Fin);
+        Assert.Equal(HttpStatusCode.Created, batch.StatusCode);
+        var body = (await Json(batch)).GetProperty("data");
+        Assert.Equal(0, body.GetProperty("exceptionCount").GetInt32());
+        Assert.Equal(200m, BdtDebit(body.GetProperty("subledgerTotals")));
+        Assert.Equal(1150m, BdtCredit(body.GetProperty("subledgerTotals")));
+        Assert.Equal(200m, BdtDebit(body.GetProperty("glTotals")));
+        Assert.Equal(1150m, BdtCredit(body.GetProperty("glTotals")));
 
         var reconciled = await PostAsync($"/api/v1/gl-reconciliations/{body.GetProperty("id").GetString()}/mark-reconciled",
             new { }, Admin);
