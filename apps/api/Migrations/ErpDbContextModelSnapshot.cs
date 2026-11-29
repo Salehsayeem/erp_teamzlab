@@ -16,7 +16,7 @@ partial class ErpDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261129143711_GrantJournalsReadRFin2";
+    public override string LastMigrationId => "20261129151142_FinanceDeepCarryUnionPin";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
