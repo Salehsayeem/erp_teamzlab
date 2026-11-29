@@ -95,25 +95,24 @@ public sealed class SupplierAdjustmentService(
 
         // O-7/M16': every line is stamped with the parent invoice's currency — the GL labels
         // unmarked lines BDT, so an unstamped 2100 leg mislabels a non-BDT payable in AP recon.
+        var expenseLines = ProportionalExpenseLines(invoice, applied, taxCodeId, taxAmount,
+            credit: adjustment.Kind == SupplierAdjustmentKind.Credit);
         var journalLines = adjustment.Kind == SupplierAdjustmentKind.Credit
             ? new List<JournalLine>
-            {
-                new(ApAccount, accounts.FindByCode(ApAccount)!.Name, applied + taxAmount, 0m, taxCodeId, taxAmount,
-                    invoice.Currency),
-                new(InputVatAccount, accounts.FindByCode(InputVatAccount)!.Name, 0m, taxAmount, taxCodeId, -taxAmount,
-                    invoice.Currency),
-                new(invoice.Lines[0].AccountCode, accounts.FindByCode(invoice.Lines[0].AccountCode)!.Name, 0m, applied,
-                    taxCodeId, -taxAmount, invoice.Currency),
-            }
-            : new List<JournalLine>
-            {
-                new(invoice.Lines[0].AccountCode, accounts.FindByCode(invoice.Lines[0].AccountCode)!.Name, applied, 0m,
-                    taxCodeId, taxAmount, invoice.Currency),
-                new(InputVatAccount, accounts.FindByCode(InputVatAccount)!.Name, taxAmount, 0m, taxCodeId, taxAmount,
-                    invoice.Currency),
-                new(ApAccount, accounts.FindByCode(ApAccount)!.Name, 0m, applied + taxAmount, taxCodeId, taxAmount,
-                    invoice.Currency),
-            };
+                {
+                    new(ApAccount, accounts.FindByCode(ApAccount)!.Name, applied + taxAmount, 0m, taxCodeId, taxAmount,
+                        invoice.Currency),
+                    new(InputVatAccount, accounts.FindByCode(InputVatAccount)!.Name, 0m, taxAmount, taxCodeId,
+                        -taxAmount, invoice.Currency),
+                }
+                .Concat(expenseLines).ToList()
+            : expenseLines.Concat(new List<JournalLine>
+                {
+                    new(InputVatAccount, accounts.FindByCode(InputVatAccount)!.Name, taxAmount, 0m, taxCodeId, taxAmount,
+                        invoice.Currency),
+                    new(ApAccount, accounts.FindByCode(ApAccount)!.Name, 0m, applied + taxAmount, taxCodeId, taxAmount,
+                        invoice.Currency),
+                }).ToList();
         var journal = new Journal(numbers.Next("J"), ec.TenantId, ec.EntityId, JournalStatus.Posted,
             $"Supplier adjustment {adjustment.Id} {adjustment.Kind} on invoice {invoice.Id}",
             journalLines, DateTimeOffset.UtcNow, user.Id);
@@ -149,6 +148,29 @@ public sealed class SupplierAdjustmentService(
 
     // tenant+entity-scoped advisory-lock key (M7): identical keys serialize, distinct keys never
     private string LockKey(string scope) => $"{ec.TenantId}:{ec.EntityId}:{scope}";
+
+    // M1 (ruled): the applied amount splits across the invoice's line accounts proportional to
+    // each line's share of the invoice net — AwayFromZero 2dp per ERP-FINANCE-010, with the
+    // largest-remainder residual on the LAST line so the legs still sum to applied exactly.
+    // Tax bookkeeping is unchanged: the whole ±tax stays on the last line (as it sat on the
+    // single expense line before) against the 1450 leg.
+    private List<JournalLine> ProportionalExpenseLines(SupplierInvoice invoice, decimal applied,
+        string? taxCodeId, decimal taxAmount, bool credit)
+    {
+        var net = invoice.Lines.Sum(l => l.Amount);
+        var shares = invoice.Lines.Select(l => net > 0m
+            ? decimal.Round(applied * l.Amount / net, 2, MidpointRounding.AwayFromZero)
+            : 0m).ToList();
+        if (shares.Count > 0)
+            shares[^1] = applied - shares.Take(shares.Count - 1).Sum();
+        return invoice.Lines.Zip(shares, (line, share) => (Line: line, Share: share))
+            .Select((x, i) => x.Share == 0m && i < shares.Count - 1 ? null : new JournalLine(
+                x.Line.AccountCode, accounts.FindByCode(x.Line.AccountCode)!.Name,
+                credit ? 0m : x.Share, credit ? x.Share : 0m,
+                taxCodeId, i == shares.Count - 1 ? (credit ? -taxAmount : taxAmount) : 0m,
+                invoice.Currency))
+            .Where(l => l is not null).Cast<JournalLine>().ToList();
+    }
 
     private IQueryable<T> Scoped<T>() where T : class => db.Set<T>().Where(t =>
         EF.Property<string>(t, "TenantId") == ec.TenantId && EF.Property<string>(t, "LegalEntityId") == ec.EntityId);
