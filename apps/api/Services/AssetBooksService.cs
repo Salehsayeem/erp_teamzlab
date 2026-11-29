@@ -88,7 +88,18 @@ public sealed class AssetBooksService(
         var profileGate = EnsureTaxProfileGate(asset, book, DateOnly.FromDateTime(DateTimeOffset.UtcNow.UtcDateTime));
         if (profileGate.code is not null) return (null, profileGate.code, profileGate.message);
         var (rows, _) = RegenerateSchedules(asset, book, DateTimeOffset.UtcNow);
-        books.Save(); // the projection may have regenerated a stale plan (idempotent)
+        try
+        {
+            books.Save(); // the projection may have regenerated a stale plan (idempotent)
+        }
+        catch (DbUpdateException ex) when (ex.InnerException is Npgsql.PostgresException { SqlState: "23505" })
+        {
+            // lazy-generation race: a concurrent read generated this plan first and its committed
+            // rows own the unique index — the winner's persisted plan is the truth, so drop the
+            // losing in-memory copy (its implicit transaction rolled back) and return the
+            // winner's rows: a plain read never 500s on a collision
+            rows = books.SchedulesFor(asset.Id, book.Id);
+        }
         return (ProjSchedules(asset, book, rows), null, null);
     }
 
