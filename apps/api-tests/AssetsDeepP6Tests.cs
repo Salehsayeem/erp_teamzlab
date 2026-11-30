@@ -195,6 +195,35 @@ public class AssetsDeepP6Tests : IClassFixture<TestApiFactory>
         Assert.Equal("2027-03-10T09:00:00+00:00", S(entry, "at"));
     }
 
+    // ---- 022 I3 pin: account-scope duplicate serializes to a 409 SERIAL_DUPLICATE (the
+    // unconditional entity-scope unique index backs the app-side account-scope check) ----
+    [Fact]
+    public async Task InstalledBase_AccountScope_CrossAccountDuplicate_Returns409()
+    {
+        async Task<string> Customer(string name) => S((await Json(await PostAsync("/api/v1/customers", new
+        {
+            name, taxId = $"TIN-P6D-{_run}-{name}", email = $"{name}-{_run}@cust.test",
+        }, Checker))).GetProperty("data"), "id");
+        var acc1 = await Customer("A1");
+        var acc2 = await Customer("A2");
+
+        var first = await PostAsync("/api/v1/installed-base-assets", new
+        {
+            accountId = acc1, serial = $"SN-ACC-{_run}", tag = $"IBA-P6D1-{_run}",
+            model = "EMB-500", status = "Installed", serialScope = "account",
+        }, Writer);
+        Assert.Equal(HttpStatusCode.Created, first.StatusCode);
+
+        // same serial, second account, account scope — must be a 409 SERIAL_DUPLICATE, never a 500
+        var second = await PostAsync("/api/v1/installed-base-assets", new
+        {
+            accountId = acc2, serial = $"SN-ACC-{_run}", tag = $"IBA-P6D2-{_run}",
+            model = "EMB-500", status = "Installed", serialScope = "account",
+        }, Writer);
+        Assert.Equal(HttpStatusCode.Conflict, second.StatusCode);
+        Assert.Equal("SERIAL_DUPLICATE", S((await Json(second)).GetProperty("error"), "code"));
+    }
+
     // ---- 025: entitlement precedence REPORTED, ambiguity is an exception, out-of-coverage flagged ----
     [Fact]
     public async Task Entitlement_PrecedenceReported_Ambiguous_Exception_OutOfCoverage_Flagged()
@@ -381,6 +410,54 @@ public class AssetsDeepP6Tests : IClassFixture<TestApiFactory>
         }, Writer);
         Assert.Equal(HttpStatusCode.Conflict, doubleResume.StatusCode);
         Assert.Equal("SLA_PAUSE_NOT_OPEN", S((await Json(doubleResume)).GetProperty("error"), "code"));
+    }
+
+    // ---- 027 I1 pin: resume reconciles against the SUM of all recorded pause intervals —
+    // with two intervals only 120 of the 240 elapsed business minutes are effective ----
+    [Fact]
+    public async Task PauseResume_TwoIntervals_Reconciles_AllPausedMinutes()
+    {
+        var calendarId = await SeedCalendar($"SLC-P6E-{_run}", "UTC",
+            new object[] { new { days = new[] { 0, 1, 2, 3, 4, 5, 6 }, start = "09:00", end = "17:00" } },
+            highTarget: 4m);
+        var caseId = await SeedCase();
+        var instance = await PostAsync($"/api/v1/sla-calendars/{calendarId}/instances", new
+        {
+            caseId, clock = "Resolution", priority = "High", startAt = "2027-03-11T10:00:00Z",
+        }, Writer);
+        Assert.Equal(HttpStatusCode.Created, instance.StatusCode);
+
+        await Transition(caseId, "InProgress");
+        await Transition(caseId, "Waiting");
+
+        await PostAsync($"/api/v1/service-cases/{caseId}/pauses", new
+        {
+            reason = "customer-data", clock = "Resolution", startedAt = "2027-03-11T11:00:00Z",
+        }, Writer);
+        var resume1 = await PostAsync($"/api/v1/service-cases/{caseId}/resumes", new
+        {
+            reason = "customer-replied", resumedAt = "2027-03-11T12:00:00Z",
+        }, Writer);
+        Assert.Equal(HttpStatusCode.OK, resume1.StatusCode);
+        Assert.Equal("2027-03-11T15:00:00+00:00",
+            S((await Json(resume1)).GetProperty("data").GetProperty("slaInstance"), "dueAt"));
+
+        await PostAsync($"/api/v1/service-cases/{caseId}/pauses", new
+        {
+            reason = "vendor-escalation", clock = "Resolution", startedAt = "2027-03-11T13:00:00Z",
+        }, Writer);
+        var resume2 = await PostAsync($"/api/v1/service-cases/{caseId}/resumes", new
+        {
+            reason = "vendor-confirmed", resumedAt = "2027-03-11T14:00:00Z",
+        }, Writer);
+        Assert.Equal(HttpStatusCode.OK, resume2.StatusCode);
+        var rd = (await Json(resume2)).GetProperty("data");
+        // start→resume2 spans 240 business minutes but BOTH pauses (60+60) subtract — a due
+        // computed from the current interval alone double-counts pause1 and lands 15:00Z
+        var recon = rd.GetProperty("reconciliation");
+        Assert.Equal(240, recon.GetProperty("startToResumeBusinessMinutes").GetInt32());
+        Assert.Equal(120, recon.GetProperty("pausedBusinessMinutes").GetInt32());
+        Assert.Equal("2027-03-11T16:00:00+00:00", S(rd.GetProperty("slaInstance"), "dueAt"));
     }
 
     // ---- 028: ruleset routing — expected queue+rule, exception queue naming the dimension, origin preserved ----
@@ -581,6 +658,53 @@ public class AssetsDeepP6Tests : IClassFixture<TestApiFactory>
         Assert.Equal("2027-03-15T14:00:00+00:00", S(rs, "windowStart"));
     }
 
+    // ---- 030 I2 pin: reschedule runs Assign's capacity checks against the NEW window ----
+    [Fact]
+    public async Task Dispatch_Reschedule_OntoOccupiedOrUnavailableSlot_Rejected()
+    {
+        var profile = await PostAsync("/api/v1/technician-profiles", new
+        {
+            technicianId = $"TECH-P6R-{_run}", skills = new[] { "Electrical" }, maxConcurrent = 1,
+            unavailable = new object[] { new { start = "2027-03-16T08:00:00Z", end = "2027-03-16T10:00:00Z" } },
+        }, Writer);
+        Assert.Equal(HttpStatusCode.Created, profile.StatusCode);
+        async Task<string> Wo(string link) => S((await Json(await PostAsync("/api/v1/work-orders", new
+        {
+            caseId = await SeedCase(), sourceLink = link, title = "Reschedule fixture",
+            requiresLabor = false, requiresParts = false, requiresInspection = false, requiresEvidence = false,
+        }, Writer))).GetProperty("data"), "id");
+        var woA = await Wo($"SRC-P6-{_run}-RA");
+        var woB = await Wo($"SRC-P6-{_run}-RB");
+
+        var bookedA = await PostAsync("/api/v1/technician-assignments", new
+        {
+            workOrderId = woA, technicianId = $"TECH-P6R-{_run}", requiredSkills = new[] { "Electrical" },
+            windowStart = "2027-03-16T12:00:00Z", windowEnd = "2027-03-16T14:00:00Z",
+        }, Writer);
+        Assert.Equal(HttpStatusCode.Created, bookedA.StatusCode);
+        var bId = S((await Json(await PostAsync("/api/v1/technician-assignments", new
+        {
+            workOrderId = woB, technicianId = $"TECH-P6R-{_run}", requiredSkills = new[] { "Electrical" },
+            windowStart = "2027-03-16T15:00:00Z", windowEnd = "2027-03-16T16:00:00Z",
+        }, Writer))).GetProperty("data"), "id");
+
+        // AC2 via reschedule: moving B onto A's occupied slot hits the same APPOINTMENT_OVERLAP
+        var overlap = await PostAsync($"/api/v1/technician-assignments/{bId}/reschedules", new
+        {
+            windowStart = "2027-03-16T13:00:00Z", windowEnd = "2027-03-16T14:30:00Z",
+        }, Writer);
+        Assert.Equal(HttpStatusCode.Conflict, overlap.StatusCode);
+        Assert.Equal("APPOINTMENT_OVERLAP", S((await Json(overlap)).GetProperty("error"), "code"));
+
+        // and dropping B into a configured unavailability window is TECHNICIAN_UNAVAILABLE
+        var unavailable = await PostAsync($"/api/v1/technician-assignments/{bId}/reschedules", new
+        {
+            windowStart = "2027-03-16T08:30:00Z", windowEnd = "2027-03-16T09:30:00Z",
+        }, Writer);
+        Assert.Equal(HttpStatusCode.Conflict, unavailable.StatusCode);
+        Assert.Equal("TECHNICIAN_UNAVAILABLE", S((await Json(unavailable)).GetProperty("error"), "code"));
+    }
+
     // ---- 037 ext: escalation steps fire exactly once; closed case retains without reopening ----
     [Fact]
     public async Task Escalation_Steps_FireExactlyOnce_ClosedCase_RetainedWithoutReopen()
@@ -633,6 +757,40 @@ public class AssetsDeepP6Tests : IClassFixture<TestApiFactory>
         Assert.False(cd.GetProperty("steps")[0].GetProperty("fired").GetBoolean());
         var caseAfter = await GetAsync($"/api/v1/service-cases/{caseId}", Writer);
         Assert.Equal("Closed", S(caseAfter.GetProperty("data"), "status"));
+    }
+
+    // ---- 037 C1 pin: a step that crosses its threshold AFTER the first evaluation still
+    // fires exactly once — NotCrossed rows re-evaluate, Fired rows are terminal ----
+    [Fact]
+    public async Task Escalation_LateCrossing_FiresExactlyOnce_OnReevaluation()
+    {
+        var caseId = await SeedCase();
+        await Task.Delay(700); // case age ~0.8s — below the 1.8s (0.0005h) threshold
+        var steps = new
+        {
+            ruleVersion = 1,
+            steps = new object[] { new { stepId = "S-LATE", thresholdHours = 0.0005m } },
+        };
+        var first = await PostAsync($"/api/v1/service-cases/{caseId}/escalations", steps, Writer);
+        Assert.Equal(HttpStatusCode.OK, first.StatusCode);
+        var before = (await Json(first)).GetProperty("data").GetProperty("steps")[0];
+        Assert.False(before.GetProperty("fired").GetBoolean());
+        Assert.Equal("NotCrossed", S(before, "outcome"));
+
+        await Task.Delay(2500); // case age ~3.3s — the threshold has now been crossed
+        var second = await PostAsync($"/api/v1/service-cases/{caseId}/escalations", steps, Writer);
+        Assert.Equal(HttpStatusCode.OK, second.StatusCode);
+        var fired = (await Json(second)).GetProperty("data").GetProperty("steps")[0];
+        Assert.True(fired.GetProperty("fired").GetBoolean());
+        Assert.Equal("Fired", S(fired, "outcome"));
+        Assert.Equal(1, fired.GetProperty("notificationAttempts").GetInt32());
+
+        // exactly-once: the third evaluation retains the fired event untouched
+        var third = await PostAsync($"/api/v1/service-cases/{caseId}/escalations", steps, Writer);
+        Assert.Equal(HttpStatusCode.OK, third.StatusCode);
+        var retained = (await Json(third)).GetProperty("data").GetProperty("steps")[0];
+        Assert.Equal(S(fired, "firedAt"), S(retained, "firedAt"));
+        Assert.Equal(1, retained.GetProperty("notificationAttempts").GetInt32());
     }
 
     // ---- 033: taxonomy — mandatory-code transitions, inactive codes historical-only ----
