@@ -42,6 +42,8 @@ export default function TaxPage() {
   const { token, ready } = useAuth(locale);
   const [codes, setCodes] = useState<TaxCodeRow[] | null>(null);
   const [publications, setPublications] = useState<TaxRulePublication[] | null>(null);
+  // P2: the publications fetch has its own phase — one failed fetch must not flip the whole page
+  const [pubPhase, setPubPhase] = useState<Phase>("loading");
   const [selected, setSelected] = useState<TaxCodeRow | null>(null);
   const [phase, setPhase] = useState<Phase>("loading");
   const [tab, setTab] = useState("registry");
@@ -59,12 +61,17 @@ export default function TaxPage() {
   const [previewBusy, setPreviewBusy] = useState(false);
 
   const loadPublications = useCallback(async (codeId: string | null) => {
-    if (!token || !codeId) { setPublications(null); return; }
+    if (!token || !codeId) { setPublications(null); setPubPhase("loading"); return; }
+    setPubPhase("loading");
     const res = await fetchTaxPublications(token, codeId);
-    setPublications(res.ok ? res.data : null);
-    if (!res.ok) setPhase("error");
+    if (res.ok) {
+      setPublications(res.data);
+      setPubPhase("success");
+    } else {
+      setPublications(null);
+      setPubPhase("error");
+    }
   }, [token]);
-
   const load = useCallback(async () => {
     if (!token) return;
     setPhase("loading");
@@ -262,7 +269,12 @@ export default function TaxPage() {
                       </div>
                     </section>
                     <section className="card">
-                      {publications !== null && publications.length === 0 ? (
+                      {pubPhase === "loading" ? (
+                        <LoadingSkeleton rows={4} label={t.common.loading} />
+                      ) : pubPhase === "error" ? (
+                        <ErrorState message={f.loadFailed} retryLabel={t.common.retry}
+                          onRetry={() => void loadPublications(selected.id)} />
+                      ) : publications !== null && publications.length === 0 ? (
                         <EmptyState title={f.emptyPublications} />
                       ) : (
                         <Table

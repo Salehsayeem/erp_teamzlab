@@ -60,17 +60,28 @@ public sealed class SupplierAdjustmentService(
         var (guardCode, guardMsg) = FinanceGuards.EnsurePeriodOpen(db, ec, DateOnly.FromDateTime(DateTime.UtcNow));
         if (guardCode is not null) return (null, guardCode, guardMsg);
 
+        // M7 backstop: serialize approvals per invoice behind a transaction-scoped advisory lock,
+        // then read the balance INSIDE it — two concurrent approvals can no longer both clamp
+        // against the full remaining balance and jointly over-apply.
+        // join Idem.Wrap's transaction when it opened one (nested BeginTransaction throws — the
+        // approvals endpoint is keyed; same shape as ApInvoiceService.Capture)
+        var ownsTx = db.Database.CurrentTransaction is null;
+        using var tx = ownsTx ? db.Database.BeginTransaction() : null;
+        db.Database.ExecuteSql($"SELECT pg_advisory_xact_lock(hashtext({LockKey($"adj:{invoice.Id}")})::bigint)");
+
         // 026 AC1: the credit applies only up to the REMAINING invoice balance; the excess is
         // retained as unapplied on the document (never silently discarded). Debits increase the
-        // payable and always apply in full.
+        // payable and always apply in full. O-8: applied rounds here (AwayFromZero per
+        // ERP-FINANCE-010) so the journal carries exactly the Round(applied,2)+tax the AP recon
+        // expects — an unrounded leg used to mislabel its own control line as a mismatch.
         var credits = Scoped<SupplierAdjustment>()
             .Where(a => a.InvoiceId == invoice.Id && a.Status == SupplierAdjustmentStatus.Approved).ToList();
         var appliedCredits = credits.Where(a => a.Kind == SupplierAdjustmentKind.Credit).Sum(a => a.AppliedAmount);
         var appliedDebits = credits.Where(a => a.Kind == SupplierAdjustmentKind.Debit).Sum(a => a.AppliedAmount);
         var remaining = invoice.AmountTotal - appliedCredits + appliedDebits;
-        var applied = adjustment.Kind == SupplierAdjustmentKind.Credit
+        var applied = decimal.Round(adjustment.Kind == SupplierAdjustmentKind.Credit
             ? Math.Min(adjustment.Amount, Math.Max(0m, remaining))
-            : adjustment.Amount;
+            : adjustment.Amount, 2, MidpointRounding.AwayFromZero);
         var unapplied = decimal.Round(adjustment.Amount - applied, 2);
 
         // tax components follow the invoice's resolved rule at its tax point (026 linked components)
@@ -85,19 +96,26 @@ public sealed class SupplierAdjustmentService(
             taxAmount = TaxMath.Component(applied, revision.RatePct, method);
         }
 
+        // O-7/M16': every line is stamped with the parent invoice's currency — the GL labels
+        // unmarked lines BDT, so an unstamped 2100 leg mislabels a non-BDT payable in AP recon.
+        var expenseLines = ProportionalExpenseLines(invoice, applied, taxCodeId, taxAmount,
+            credit: adjustment.Kind == SupplierAdjustmentKind.Credit);
         var journalLines = adjustment.Kind == SupplierAdjustmentKind.Credit
             ? new List<JournalLine>
-            {
-                new(ApAccount, accounts.FindByCode(ApAccount)!.Name, applied + taxAmount, 0m, taxCodeId, taxAmount),
-                new(InputVatAccount, accounts.FindByCode(InputVatAccount)!.Name, 0m, taxAmount, taxCodeId, -taxAmount),
-                new(invoice.Lines[0].AccountCode, accounts.FindByCode(invoice.Lines[0].AccountCode)!.Name, 0m, applied, taxCodeId, -taxAmount),
-            }
-            : new List<JournalLine>
-            {
-                new(invoice.Lines[0].AccountCode, accounts.FindByCode(invoice.Lines[0].AccountCode)!.Name, applied, 0m, taxCodeId, taxAmount),
-                new(InputVatAccount, accounts.FindByCode(InputVatAccount)!.Name, taxAmount, 0m, taxCodeId, taxAmount),
-                new(ApAccount, accounts.FindByCode(ApAccount)!.Name, 0m, applied + taxAmount, taxCodeId, taxAmount),
-            };
+                {
+                    new(ApAccount, accounts.FindByCode(ApAccount)!.Name, applied + taxAmount, 0m, taxCodeId, taxAmount,
+                        invoice.Currency),
+                    new(InputVatAccount, accounts.FindByCode(InputVatAccount)!.Name, 0m, taxAmount, taxCodeId,
+                        -taxAmount, invoice.Currency),
+                }
+                .Concat(expenseLines).ToList()
+            : expenseLines.Concat(new List<JournalLine>
+                {
+                    new(InputVatAccount, accounts.FindByCode(InputVatAccount)!.Name, taxAmount, 0m, taxCodeId, taxAmount,
+                        invoice.Currency),
+                    new(ApAccount, accounts.FindByCode(ApAccount)!.Name, 0m, applied + taxAmount, taxCodeId, taxAmount,
+                        invoice.Currency),
+                }).ToList();
         var journal = new Journal(numbers.Next("J"), ec.TenantId, ec.EntityId, JournalStatus.Posted,
             $"Supplier adjustment {adjustment.Id} {adjustment.Kind} on invoice {invoice.Id}",
             journalLines, DateTimeOffset.UtcNow, user.Id);
@@ -121,6 +139,7 @@ public sealed class SupplierAdjustmentService(
         try
         {
             db.SaveChanges(); // adjustment flip + journal + audit in ONE write
+            if (ownsTx) tx!.Commit(); // releases the per-invoice advisory lock; keyed requests commit in Idem.Wrap
         }
         catch (DbUpdateConcurrencyException)
         {
@@ -128,6 +147,32 @@ public sealed class SupplierAdjustmentService(
                 $"Adjustment {adjustmentId} was approved concurrently; the retry carried a stale snapshot and wrote nothing.");
         }
         return (approvedAdjustment, null, null);
+    }
+
+    // tenant+entity-scoped advisory-lock key (M7): identical keys serialize, distinct keys never
+    private string LockKey(string scope) => $"{ec.TenantId}:{ec.EntityId}:{scope}";
+
+    // M1 (ruled): the applied amount splits across the invoice's line accounts proportional to
+    // each line's share of the invoice net — AwayFromZero 2dp per ERP-FINANCE-010, with the
+    // largest-remainder residual on the LAST line so the legs still sum to applied exactly.
+    // Tax bookkeeping is unchanged: the whole ±tax stays on the last line (as it sat on the
+    // single expense line before) against the 1450 leg.
+    private List<JournalLine> ProportionalExpenseLines(SupplierInvoice invoice, decimal applied,
+        string? taxCodeId, decimal taxAmount, bool credit)
+    {
+        var net = invoice.Lines.Sum(l => l.Amount);
+        var shares = invoice.Lines.Select(l => net > 0m
+            ? decimal.Round(applied * l.Amount / net, 2, MidpointRounding.AwayFromZero)
+            : 0m).ToList();
+        if (shares.Count > 0)
+            shares[^1] = applied - shares.Take(shares.Count - 1).Sum();
+        return invoice.Lines.Zip(shares, (line, share) => (Line: line, Share: share))
+            .Select((x, i) => x.Share == 0m && i < shares.Count - 1 ? null : new JournalLine(
+                x.Line.AccountCode, accounts.FindByCode(x.Line.AccountCode)!.Name,
+                credit ? 0m : x.Share, credit ? x.Share : 0m,
+                taxCodeId, i == shares.Count - 1 ? (credit ? -taxAmount : taxAmount) : 0m,
+                invoice.Currency))
+            .Where(l => l is not null).Cast<JournalLine>().ToList();
     }
 
     private IQueryable<T> Scoped<T>() where T : class => db.Set<T>().Where(t =>

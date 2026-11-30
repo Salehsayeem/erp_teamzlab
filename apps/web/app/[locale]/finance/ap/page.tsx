@@ -6,6 +6,7 @@ import { useParams } from "next/navigation";
 import { getDictionary, isLocale, type Locale } from "@/lib/i18n";
 import { captureSupplierInvoice, fetchSupplierInvoices, type SupplierInvoiceRow } from "@/lib/services/finance";
 import { useAuth } from "@/hooks/useAuth";
+import { fmtDay, fmtMoney } from "@/lib/format";
 import { Badge, Button, EmptyState, ErrorState, Input, LoadingSkeleton, Table } from "@/components/uikit";
 
 type Phase = "loading" | "error" | "success";
@@ -126,9 +127,9 @@ export default function ApInvoicesPage() {
               ) },
               { key: "supplierDocumentNo", label: f.columns.document, mono: true, render: (i) => i.supplierDocumentNo },
               { key: "supplierId", label: f.columns.supplier, mono: true, render: (i) => i.supplierId },
-              { key: "invoiceDate", label: f.columns.date, mono: true, render: (i) => i.invoiceDate },
-              { key: "dueDate", label: f.columns.due, mono: true, render: (i) => i.dueDate },
-              { key: "amountTotal", label: f.columns.total, mono: true, render: (i) => `${i.currency} ${i.amountTotal}` },
+              { key: "invoiceDate", label: f.columns.date, mono: true, render: (i) => fmtDay(i.invoiceDate, locale) },
+              { key: "dueDate", label: f.columns.due, mono: true, render: (i) => fmtDay(i.dueDate, locale) },
+              { key: "amountTotal", label: f.columns.total, mono: true, render: (i) => fmtMoney(i.amountTotal, locale, i.currency) },
               { key: "status", label: f.columns.status, render: (i) => (
                 <Badge tone={statusTone(i.status)}>{f.statuses[i.status as keyof typeof f.statuses] ?? i.status}</Badge>
               ) },

@@ -41,11 +41,13 @@ function parseLines(lines: LineRow[]): JournalLineInputRow[] {
 }
 
 // shared line editor for the entry form and the recurring-template form (module level so the
-// sections do not remount and drop focus on every keystroke — P1 lesson)
-function LinesEditor({ lines, onChange, f }: {
+// sections do not remount and drop focus on every keystroke — P1 lesson). `idScope` keeps DOM
+// ids unique between the two forms on one page (click-through F10).
+function LinesEditor({ lines, onChange, f, idScope }: {
   lines: LineRow[];
   onChange: (lines: LineRow[]) => void;
   f: ReturnType<typeof getDictionary>["fin"]["journalsExt"];
+  idScope: string;
 }) {
   return (
     <div className="stack">
@@ -65,22 +67,22 @@ function LinesEditor({ lines, onChange, f }: {
             {lines.map((l, idx) => (
               <tr key={idx}>
                 <td data-label={f.lineColumns.account}>
-                  <Input id={`line-account-${idx}`} label={f.lineColumns.account} className="input mono"
+                  <Input id={`${idScope}-line-account-${idx}`} label={f.lineColumns.account} className="input mono"
                     value={l.accountCode}
                     onChange={(e) => onChange(lines.map((x, i) => (i === idx ? { ...x, accountCode: e.target.value.toUpperCase() } : x)))} />
                 </td>
                 <td data-label={f.lineColumns.name}>
-                  <Input id={`line-name-${idx}`} label={f.lineColumns.name}
+                  <Input id={`${idScope}-line-name-${idx}`} label={f.lineColumns.name}
                     value={l.accountName}
                     onChange={(e) => onChange(lines.map((x, i) => (i === idx ? { ...x, accountName: e.target.value } : x)))} />
                 </td>
                 <td data-label={f.lineColumns.debit}>
-                  <Input id={`line-debit-${idx}`} label={f.lineColumns.debit} className="input mono" type="number" min="0" step="0.01"
+                  <Input id={`${idScope}-line-debit-${idx}`} label={f.lineColumns.debit} className="input mono" type="number" min="0" step="0.01"
                     value={l.debit}
                     onChange={(e) => onChange(lines.map((x, i) => (i === idx ? { ...x, debit: e.target.value } : x)))} />
                 </td>
                 <td data-label={f.lineColumns.credit}>
-                  <Input id={`line-credit-${idx}`} label={f.lineColumns.credit} className="input mono" type="number" min="0" step="0.01"
+                  <Input id={`${idScope}-line-credit-${idx}`} label={f.lineColumns.credit} className="input mono" type="number" min="0" step="0.01"
                     value={l.credit}
                     onChange={(e) => onChange(lines.map((x, i) => (i === idx ? { ...x, credit: e.target.value } : x)))} />
                 </td>
@@ -104,18 +106,18 @@ function LinesEditor({ lines, onChange, f }: {
 }
 
 // the LANDED list + reverse surface — kept intact, now inside the first tab
-function JournalListSection({ journals, locale, t, busyId, expandedId, setExpandedId, busyIdSetter, reverse, loadFailed }: {
+function JournalListSection({ journals, locale, t, busyId, expandedId, setExpandedId, reverse }: {
   journals: Journal[];
   locale: Locale;
   t: ReturnType<typeof getDictionary>;
   busyId: string | null;
   expandedId: string | null;
   setExpandedId: (id: string | null) => void;
-  busyIdSetter: (id: string | null) => void;
   reverse: (j: Journal) => Promise<void>;
-  loadFailed: string;
 }) {
   const tJ = t.journals;
+  // F7: reverse confirms through the app Modal (ids + body copy), never a bare window.confirm
+  const [confirming, setConfirming] = useState<Journal | null>(null);
   return (
     <section className="card">
       {journals.length === 0 ? (
@@ -138,7 +140,7 @@ function JournalListSection({ journals, locale, t, busyId, expandedId, setExpand
                   <tr>
                     <td data-label={tJ.id} className="mono">{j.id}</td>
                     <td data-label={tJ.memo}>{j.memo}</td>
-                    <td data-label={tJ.status}><Badge tone={statusTone(j.status)}>{j.status}</Badge></td>
+                    <td data-label={tJ.status}><Badge tone={statusTone(j.status)}>{statusLabel(t, j.status)}</Badge></td>
                     <td data-label={tJ.created}><span className="t-caption">{fmtDate(j.createdAt, locale)}</span></td>
                     <td data-label={tJ.actions}>
                       <div className="row-actions">
@@ -148,7 +150,7 @@ function JournalListSection({ journals, locale, t, busyId, expandedId, setExpand
                         </Button>
                         {j.status === "Posted" ? (
                           <Button small loading={busyId === j.id} disabled={busyId !== null}
-                            onClick={() => { if (window.confirm(tJ.confirmReverse)) void reverse(j); }}>
+                            onClick={() => setConfirming(j)}>
                             {tJ.reverse}
                           </Button>
                         ) : null}
@@ -187,6 +189,16 @@ function JournalListSection({ journals, locale, t, busyId, expandedId, setExpand
           </table>
         </div>
       )}
+      <Modal open={confirming !== null} onClose={() => setConfirming(null)} closeLabel={t.common.cancel}
+        busy={busyId !== null} title={tJ.confirmReverse}>
+        <p>{confirming ? fill(tJ.reverseBody, { id: confirming.id }) : ""}</p>
+        <div>
+          <Button loading={busyId !== null} disabled={busyId !== null}
+            onClick={() => { const target = confirming; setConfirming(null); if (target) void reverse(target); }}>
+            {tJ.reverse}
+          </Button>
+        </div>
+      </Modal>
     </section>
   );
 }
@@ -246,7 +258,7 @@ function EntrySection({ token, t, onDone }: {
         <Input id="entry-date" label={f.dateLabel} className="input mono" type="date" value={date}
           onChange={(e) => setDate(e.target.value)} />
       </div>
-      <LinesEditor lines={lines} onChange={setLines} f={f} />
+      <LinesEditor lines={lines} onChange={setLines} f={f} idScope="entry" />
       <p className="t-caption" aria-live="polite">
         {balanced ? f.balancedOk : fill(f.balancedBad, { debits: debits.toFixed(2), credits: credits.toFixed(2) })}
       </p>
@@ -438,7 +450,7 @@ function RecurringSection({ token, t, onDone }: {
           <Input id="rjt-start" label={f.startLabel} className="input mono" value={form.startPeriod}
             onChange={(e) => setForm({ ...form, startPeriod: e.target.value })} />
         </div>
-        <LinesEditor lines={lines} onChange={setLines} f={f} />
+        <LinesEditor lines={lines} onChange={setLines} f={f} idScope="rjt" />
         <p className="t-caption" aria-live="polite">
           {balanced ? f.balancedOk : fill(f.balancedBad, { debits: debits.toFixed(2), credits: credits.toFixed(2) })}
         </p>
@@ -526,6 +538,8 @@ export default function JournalsPage() {
       setActionError(res.code === "NETWORK" ? t.common.networkError : `${t.journals.actionFailed}: ${res.message}`);
       return;
     }
+    // finding 13: state change alone is not success feedback — name the reversal journal
+    setActionError(t.journals.reversed.replace("{id}", j.id).replace("{reversal}", res.data.id));
     await load();
   }
 
@@ -544,9 +558,7 @@ export default function JournalsPage() {
           busyId={busyId}
           expandedId={expandedId}
           setExpandedId={setExpandedId}
-          busyIdSetter={setBusyId}
           reverse={reverse}
-          loadFailed={t.journals.loadFailed}
         />
       ),
     },

@@ -16,6 +16,7 @@ import {
   type PaymentProposalRow,
 } from "@/lib/services/finance";
 import { useAuth } from "@/hooks/useAuth";
+import { fmtDay, fmtMoney, fmtNumber } from "@/lib/format";
 import { Badge, Button, EmptyState, ErrorState, Input, LoadingSkeleton, Modal, Table } from "@/components/uikit";
 
 type Phase = "loading" | "error" | "success";
@@ -85,6 +86,9 @@ export default function PaymentsPage() {
     setBusy(false);
     setModal(null);
     if (!res.ok) { setBanner(`${f.actionFailed}: ${res.message}`); return; }
+    // review minor 2: the next release modal opens clean, not preselected with the stale outcome
+    setOutcome("");
+    if (kind === "release") setBanner(f.released.replace("{id}", res.data.id));
     await load();
   }
 
@@ -101,7 +105,24 @@ export default function PaymentsPage() {
   if (!ready || phase === "loading") return <LoadingSkeleton rows={6} label={t.common.loading} />;
   if (phase === "error") return <ErrorState message={f.loadFailed} retryLabel={t.common.retry} onRetry={() => void load()} />;
 
-  const proposalTotal = (p: PaymentProposalRow) => p.items.reduce((sum, i) => sum + i.amount, 0);
+  // batch total per currency — a proposal can mix currencies, so one number would be a mixed-currency lie
+  const proposalTotal = (p: PaymentProposalRow) => {
+    const byCurrency = new Map<string, number>();
+    for (const item of p.items) byCurrency.set(item.currency, (byCurrency.get(item.currency) ?? 0) + item.amount);
+    return [...byCurrency].map(([c, total]) => fmtMoney(total, locale, c)).join(" + ");
+  };
+
+  // exclusions reasons are API data strings; the closed set routes through the dict, unknown
+  // future reasons render as-is (data-vs-copy boundary, click-through F9)
+  function exclusionReason(reason: string): string {
+    if (reason === "not approved") return f.exclusionReasons.notApproved;
+    if (reason === "already in another open proposal") return f.exclusionReasons.inOtherProposal;
+    if (reason === "not selected on this proposal") return f.exclusionReasons.notSelected;
+    if (reason.startsWith("on hold: ")) return f.exclusionReasons.onHold.replace("{hold}", reason.slice("on hold: ".length));
+    const due = /^due (\S+) after the proposal as-of (\S+)$/.exec(reason);
+    if (due) return f.exclusionReasons.dueAfterAsOf.replace("{due}", due[1] ?? "").replace("{asOf}", due[2] ?? "");
+    return reason;
+  }
 
   return (
     <div className="stack">
@@ -128,13 +149,13 @@ export default function PaymentsPage() {
               </div>
               <Table caption={f.itemColumns.invoice} rows={p.items} columns={[
                 { key: "invoiceId", label: f.itemColumns.invoice, mono: true, render: (i) => i.invoiceId },
-                { key: "amount", label: f.itemColumns.amount, mono: true, render: (i) => `${i.currency} ${i.amount}` },
-                { key: "discountAmount", label: f.itemColumns.discount, mono: true, render: (i) => `${i.currency} ${i.discountAmount}` },
-                { key: "dueDate", label: f.itemColumns.due, mono: true, render: (i) => i.dueDate },
+                { key: "amount", label: f.itemColumns.amount, mono: true, render: (i) => fmtMoney(i.amount, locale, i.currency) },
+                { key: "discountAmount", label: f.itemColumns.discount, mono: true, render: (i) => fmtMoney(i.discountAmount, locale, i.currency) },
+                { key: "dueDate", label: f.itemColumns.due, mono: true, render: (i) => fmtDay(i.dueDate, locale) },
               ]} />
               {p.exclusions.length > 0 ? (
                 <p className="t-caption">
-                  {f.exceptionColumns.invoice}: {p.exclusions.map((e) => `${e.invoiceId} (${e.reason})`).join("; ")}
+                  {f.exclusionColumns.invoice}: {p.exclusions.map((e) => `${e.invoiceId} (${exclusionReason(e.reason)})`).join("; ")}
                 </p>
               ) : null}
               <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
@@ -173,7 +194,7 @@ export default function PaymentsPage() {
             { key: "id", label: f.instructionColumns.id, mono: true, render: (i) => i.id },
             { key: "proposalId", label: f.instructionColumns.proposal, mono: true, render: (i) => i.proposalId },
             { key: "invoiceId", label: f.instructionColumns.invoice, mono: true, render: (i) => i.invoiceId },
-            { key: "amount", label: f.instructionColumns.amount, mono: true, render: (i) => `${i.currency} ${i.amount}` },
+            { key: "amount", label: f.instructionColumns.amount, mono: true, render: (i) => fmtMoney(i.amount, locale, i.currency) },
             { key: "externalRef", label: f.instructionColumns.ref, mono: true, render: (i) => i.externalRef },
             { key: "status", label: f.instructionColumns.status, render: (i) => (
               <Badge tone={i.status === "Settled" ? "success" : i.status === "Rejected" || i.status === "Returned" ? "danger" : "muted"}>
@@ -192,25 +213,29 @@ export default function PaymentsPage() {
           <Table caption={f.exceptionsTitle} rows={exceptions ?? []} columns={[
             { key: "id", label: f.exceptionColumns.id, mono: true, render: (e) => e.id },
             { key: "invoiceId", label: f.exceptionColumns.invoice, mono: true, render: (e) => e.invoiceId },
-            { key: "amount", label: f.exceptionColumns.amount, mono: true, render: (e) => e.amount },
+            { key: "amount", label: f.exceptionColumns.amount, mono: true, render: (e) => fmtNumber(e.amount, locale) },
             { key: "providerReason", label: f.exceptionColumns.reason, render: (e) => e.providerReason },
           ]} />
         )}
       </section>
       <Modal open={modal !== null} onClose={() => setModal(null)}
         title={modal?.kind === "approve" ? f.approveTitle : f.releaseTitle} closeLabel={f.cancel}>
-        <p>{modal?.kind === "approve" ? f.approveBody : f.releaseBody}</p>
+        <p>{modal?.kind === "approve"
+          ? f.approveBody
+          : outcome
+            ? f.releaseOutcomeBody.replace("{outcome}", f.outcomes[outcome as keyof typeof f.outcomes] ?? outcome)
+            : f.releaseBody}</p>
         {modal?.kind === "release" ? (
           <label className="field" htmlFor="pay-outcome">
             {f.outcomeLabel}
             <select id="pay-outcome" value={outcome} onChange={(e) => setOutcome(e.target.value)}>
               <option value="">—</option>
-              {Object.keys(f.outcomes).map((o) => <option key={o} value={o}>{o}</option>)}
+              {Object.keys(f.outcomes).map((o) => <option key={o} value={o}>{f.outcomes[o as keyof typeof f.outcomes]}</option>)}
             </select>
           </label>
         ) : null}
         <div>
-          <Button loading={busy} disabled={busy || (modal?.kind === "release" && outcome === "Submitted")}
+          <Button loading={busy} disabled={busy}
             onClick={() => void (modal ? act(modal.kind, modal.id) : Promise.resolve())}>{f.confirm}</Button>
         </div>
       </Modal>

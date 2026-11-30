@@ -149,6 +149,11 @@ public class ErpDbContext(DbContextOptions<ErpDbContext> options) : DbContext(op
     public DbSet<FixedAsset> Assets => Set<FixedAsset>();
     public DbSet<AssetEvent> AssetEvents => Set<AssetEvent>();
     public DbSet<DepreciationRun> DepreciationRuns => Set<DepreciationRun>();
+    public DbSet<AssetBook> AssetBooks => Set<AssetBook>();
+    public DbSet<AssetBookPolicy> AssetBookPolicies => Set<AssetBookPolicy>();
+    public DbSet<DepreciationSchedule> DepreciationSchedules => Set<DepreciationSchedule>();
+    public DbSet<AssetLifeReassessment> AssetLifeReassessments => Set<AssetLifeReassessment>();
+    public DbSet<AssetTaxProfile> AssetTaxProfiles => Set<AssetTaxProfile>();
     public DbSet<Project> Projects => Set<Project>();
     public DbSet<ProjectTask> ProjectTasks => Set<ProjectTask>();
     public DbSet<ServiceCase> ServiceCases => Set<ServiceCase>();
@@ -2582,9 +2587,66 @@ public class ErpDbContext(DbContextOptions<ErpDbContext> options) : DbContext(op
             e.HasKey(x => new { x.Id, x.TenantId, x.LegalEntityId });
             e.HasIndex(x => new { x.TenantId, x.LegalEntityId });
             // journal-race hardening: one run per period is a DB invariant now — the app-level
-            // already-posted check is read-then-write and two concurrent runs both pass it
-            e.HasIndex(x => new { x.TenantId, x.LegalEntityId, x.PeriodId }).IsUnique();
+            // already-posted check is read-then-write and two concurrent runs both pass it.
+            // P1 (042/048 ext): runs post PER BOOK, so the invariant key grows book_id — the
+            // corporate and tax books may both post the same period (042 AC2 book isolation)
+            e.Property(x => x.BookId).HasDefaultValue("ABK-0001"); // backfills landed rows to the corporate book
+            e.HasIndex(x => new { x.TenantId, x.LegalEntityId, x.BookId, x.PeriodId }).IsUnique();
             e.HasOne<Journal>().WithMany().HasForeignKey(x => x.JournalId).OnDelete(DeleteBehavior.Restrict);
+        });
+
+        // P1 books & depreciation engine (042/046/047/049/050) — additive tables, landed
+        // fixed_assets/asset_events/depreciation_runs untouched beyond the run's book_id
+        mb.Entity<AssetBook>(e =>
+        {
+            e.ToTable("asset_books");
+            e.HasKey(x => x.Id);
+            e.HasIndex(x => new { x.TenantId, x.LegalEntityId });
+            e.HasIndex(x => new { x.TenantId, x.LegalEntityId, x.Code }).IsUnique();
+        });
+
+        mb.Entity<AssetBookPolicy>(e =>
+        {
+            e.ToTable("asset_book_policies");
+            e.HasKey(x => new { x.TenantId, x.LegalEntityId, x.BookId, x.EffectiveFrom });
+            e.HasIndex(x => x.BookId);
+            e.HasOne<AssetBook>().WithMany().HasForeignKey(x => x.BookId).OnDelete(DeleteBehavior.Restrict);
+        });
+
+        mb.Entity<DepreciationSchedule>(e =>
+        {
+            e.ToTable("depreciation_schedules");
+            e.HasKey(x => x.Id);
+            e.HasIndex(x => new { x.TenantId, x.LegalEntityId });
+            e.HasIndex(x => new { x.TenantId, x.LegalEntityId, x.AssetId, x.BookId, x.PeriodId }).IsUnique();
+            e.HasIndex(x => x.BookId);
+            e.HasOne<FixedAsset>().WithMany().HasForeignKey(x => x.AssetId).OnDelete(DeleteBehavior.Restrict);
+            e.HasOne<AssetBook>().WithMany().HasForeignKey(x => x.BookId).OnDelete(DeleteBehavior.Restrict);
+        });
+
+        mb.Entity<AssetLifeReassessment>(e =>
+        {
+            e.ToTable("asset_life_reassessments");
+            e.HasKey(x => x.Id);
+            // the pending→approved flip is a status token — a stale second approval matches
+            // zero rows (same pattern as the landed JournalId token on asset_events)
+            e.Property(x => x.Status).IsConcurrencyToken();
+            e.HasIndex(x => new { x.TenantId, x.LegalEntityId });
+            e.HasIndex(x => x.AssetId);
+            e.HasIndex(x => x.BookId);
+            e.HasOne<FixedAsset>().WithMany().HasForeignKey(x => x.AssetId).OnDelete(DeleteBehavior.Restrict);
+            e.HasOne<AssetBook>().WithMany().HasForeignKey(x => x.BookId).OnDelete(DeleteBehavior.Restrict);
+        });
+
+        mb.Entity<AssetTaxProfile>(e =>
+        {
+            e.ToTable("asset_tax_profiles");
+            e.HasKey(x => x.Id);
+            e.HasIndex(x => new { x.TenantId, x.LegalEntityId });
+            e.HasIndex(x => x.AssetId);
+            e.HasIndex(x => x.BookId);
+            e.HasOne<FixedAsset>().WithMany().HasForeignKey(x => x.AssetId).OnDelete(DeleteBehavior.Restrict);
+            e.HasOne<AssetBook>().WithMany().HasForeignKey(x => x.BookId).OnDelete(DeleteBehavior.Restrict);
         });
 
         mb.Entity<Project>(e =>
@@ -2733,13 +2795,18 @@ public class ErpDbContext(DbContextOptions<ErpDbContext> options) : DbContext(op
                      // correction-document families carry their OWN numbering per 028 AC2),
                      // receipt allocations (ral), GL reconciliation batches (glr), recurring
                      // journal templates (rjt). No seeds consume any of them.
-                     "crn", "can", "ral", "glr", "rjt" })
+                     "crn", "can", "ral", "glr", "rjt",
+                     // ASSETS-deep P1 (AddAssetsDeepP1): books (abk), schedules (drs), life
+                     // reassessments (lra), tax profiles (atp). doc_abk starts at 2 because
+                     // ABK-0001 (corporate book) is a seeded row — the A-0001 convention.
+                     "abk", "drs", "lra", "atp" })
             mb.HasSequence<long>($"doc_{prefix}");
         mb.HasSequence<long>("doc_a", s => s.StartsAt(2));
         mb.HasSequence<long>("doc_fxr", s => s.StartsAt(3));
         mb.HasSequence<long>("doc_fcal", s => s.StartsAt(2));
         mb.HasSequence<long>("doc_ctk", s => s.StartsAt(2));
         mb.HasSequence<long>("doc_tjr", s => s.StartsAt(3));
+        mb.HasSequence<long>("doc_abk", s => s.StartsAt(2));
     }
 
     private static void SnakeCaseAllColumns(ModelBuilder mb)
@@ -2795,10 +2862,11 @@ public class ErpDbContext(DbContextOptions<ErpDbContext> options) : DbContext(op
                     // ap:write/approve/override (019–026); ar:write (028–030); gl:write (018).
                     "fx:read", "fx:write", "close:write", "close:approve", "tax:publish",
                     "ap:write", "ap:approve", "ap:override", "ar:write", "gl:write" }, TenantId = t, LegalEntityId = le },
-            // FINANCE-deep Q-F6: the maker-only finance role (mirrors R-PROC2) — journals:write,
-            // tax read/write, ap read/write, ar:write, periods:read; NO approve/publish/close/fx —
-            // every money gate stays with R-FIN proper so U-015 can draft but never release
-            new { Id = "R-FIN2", Name = "finance_maker", Permissions = new[] { "journals:write", "periods:read", "tax:read", "tax:write", "ap:read", "ap:write", "ar:write" }, TenantId = t, LegalEntityId = le },
+            // FINANCE-deep Q-F6: the maker-only finance role (mirrors R-PROC2) — journals
+            // read/write, tax read/write, ap read/write, ar:write, periods:read; NO approve/
+            // publish/close/fx — every money gate stays with R-FIN proper so U-015 can draft
+            // (and, since the ratified Q-F6 maker shape, read the journals it writes) but never release
+            new { Id = "R-FIN2", Name = "finance_maker", Permissions = new[] { "journals:read", "journals:write", "periods:read", "tax:read", "tax:write", "ap:read", "ap:write", "ar:write" }, TenantId = t, LegalEntityId = le },
             new { Id = "R-SALES", Name = "sales_officer", Permissions = new[] { "customers:write", "so:write", "shipments:write",
                     "so:approve",
                     "leads:read", "leads:write", "crm:read", "crm:write", "opps:read", "opps:write",
@@ -2808,7 +2876,15 @@ public class ErpDbContext(DbContextOptions<ErpDbContext> options) : DbContext(op
                     "quotes:write", "quotes:approve", "pricebooks:write", "recurring:write",
                     "forecasts:read", "forecasts:write", "returns:write",
                     "receipts-candidates:write", "rebates:write" }, TenantId = t, LegalEntityId = le },
-            new { Id = "R-ASSETS", Name = "assets_officer", Permissions = new[] { "assets:read", "assets:write", "assets:approve", "projects:write", "projects:approve", "cases:write", "cases:read" }, TenantId = t, LegalEntityId = le },
+            // ASSETS-deep wave: the FULL §3 superset column ships NOW so later phases (P2 count,
+            // P3 revalue, P4 WBS/timesheets, P5 billing prep, P6 work orders) never re-union this
+            // row (merge lesson: UpdateData replaces the whole permissions column, never a delta).
+            // Also fixes the seed bug: projects:read was in NO role — U-005 403'd on GET /projects.
+            new { Id = "R-ASSETS", Name = "assets_officer", Permissions = new[] { "assets:read", "assets:write", "assets:approve", "projects:write", "projects:approve", "cases:write", "cases:read", "projects:read", "cases:approve", "swo:write", "swo:approve", "pmb:write" }, TenantId = t, LegalEntityId = le },
+            // ASSETS-deep Q-A seed rule: the maker-only assets role (mirrors R-FIN2/R-PROC2) —
+            // assets/projects/cases read+write plus work orders, NO approve/release/waiver: every
+            // money gate stays with R-ASSETS proper so U-016 can draft but never release
+            new { Id = "R-ASSETS2", Name = "assets_maker", Permissions = new[] { "assets:read", "assets:write", "projects:read", "projects:write", "cases:read", "cases:write", "swo:write" }, TenantId = t, LegalEntityId = le },
             // task-6: independent evaluators (031 AC1) — read + score only, no buyer permissions
             new { Id = "R-EVAL", Name = "evaluator", Permissions = new[] { "sourcing:read", "sourcing:evaluate" }, TenantId = t, LegalEntityId = le },
             // MFG deep (R-MFG9): every MFG gate sits on R-MFG — approver ≠ actor on boms:approve,
@@ -2872,7 +2948,10 @@ public class ErpDbContext(DbContextOptions<ErpDbContext> options) : DbContext(op
             new { Id = "U-014", Email = "sales-manager@teamzlab.dev", DisplayName = "Sales Manager", Active = true, TenantId = t, LegalEntityId = le },
             // FINANCE-deep Q-F6: second finance user for maker-checker (mirrors U-009/U-010).
             // U-013 stays RESERVED (MFG WaveD fixture), U-014 taken (SALES manager) — next free id
-            new { Id = "U-015", Email = "fin-checker@teamzlab.dev", DisplayName = "Finance Checker", Active = true, TenantId = t, LegalEntityId = le });
+            new { Id = "U-015", Email = "fin-checker@teamzlab.dev", DisplayName = "Finance Checker", Active = true, TenantId = t, LegalEntityId = le },
+            // ASSETS-deep seed rule: second assets user (mirrors U-015/U-009 patterns) so
+            // maker-checker on asset proposals is exercisable inside the domain
+            new { Id = "U-016", Email = "assets-checker@teamzlab.dev", DisplayName = "Assets Checker", Active = true, TenantId = t, LegalEntityId = le });
 
         mb.Entity<Membership>().HasData(
             new Membership("U-001", t, le, "R-ADMIN"),
@@ -2888,7 +2967,16 @@ public class ErpDbContext(DbContextOptions<ErpDbContext> options) : DbContext(op
             new Membership("U-011", t, le, "R-QC"),
             new Membership("U-012", t, le, "R-MFG"),
             new Membership("U-014", t, le, "R-SALES"),
-            new Membership("U-015", t, le, "R-FIN2"));
+            new Membership("U-015", t, le, "R-FIN2"),
+            new Membership("U-016", t, le, "R-ASSETS2"));
+
+        // ASSETS-deep P1: the corporate book is the landed single-book register formalized —
+        // ABK-0001 carries the landed 60-month/zero-residual straight-line default as its first
+        // policy version (Q-A1 ruling), so doc_abk starts at 2 (A-0001 convention)
+        mb.Entity<AssetBook>().HasData(new AssetBook("ABK-0001", t, le, "CORPORATE", "Corporate Book",
+            "BDT", "corporate", "system", new DateTimeOffset(2026, 1, 1, 0, 0, 0, TimeSpan.Zero)));
+        mb.Entity<AssetBookPolicy>().HasData(new AssetBookPolicy(t, le, "ABK-0001", new DateOnly(2026, 1, 1),
+            DepreciationMethod.StraightLine, 60, 0m, 0m));
 
         mb.Entity<AuditEvent>().HasData(new
         {

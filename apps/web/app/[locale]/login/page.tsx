@@ -11,8 +11,10 @@ const SEEDED_USERS = [
   { email: "admin@teamzlab.dev", key: "admin" },
   { email: "procurve@teamzlab.dev", key: "procurement" },
   { email: "finance@teamzlab.dev", key: "finance" },
+  { email: "fin-checker@teamzlab.dev", key: "financeChecker" },
   { email: "sales@teamzlab.dev", key: "sales" },
   { email: "assets@teamzlab.dev", key: "assets" },
+  { email: "assets-checker@teamzlab.dev", key: "assetsChecker" },
   { email: "hr@teamzlab.dev", key: "hr" },
   { email: "mfg@teamzlab.dev", key: "mfg" },
 ] as const;

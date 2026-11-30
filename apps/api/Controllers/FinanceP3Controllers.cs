@@ -71,6 +71,18 @@ public sealed class SupplierInvoicesController(IApInvoiceService invoices) : Con
         return code is not null ? (Envelope.FailBody(code, error!), ErrorStatus.StatusFor(code)) : (Envelope.OkBody(match!), 201);
     });
 
+    // O-1 (ruled): the re-match path — goods landing after capture re-run the two-way match and
+    // clear/refresh the hold; audited, idempotent on retry, blocked once the invoice feeds an
+    // open payment proposal (same ap:write family as the capture-time match)
+    [HttpPost("{id}/rematches")]
+    public IResult Rematch(string id, MatchSupplierInvoiceRequest request) => Idem.Wrap(HttpContext, request, () =>
+    {
+        var u = CurrentUser.From(HttpContext);
+        if (!u.Has("ap:write")) return (Envelope.FailBody("FORBIDDEN", "ap:write permission required."), 403);
+        var (match, code, error) = invoices.Rematch(u, id, request);
+        return code is not null ? (Envelope.FailBody(code, error!), ErrorStatus.StatusFor(code)) : (Envelope.OkBody(match!), 200);
+    });
+
     // 020 AC1: approval posts the balanced AP journal in ONE SaveChanges (maker-checked)
     [HttpPost("{id}/approvals")]
     public IResult Approve(string id) => Idem.Wrap(HttpContext, payload: null, () =>

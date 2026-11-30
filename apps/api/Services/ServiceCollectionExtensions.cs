@@ -64,6 +64,9 @@ public static class ServiceCollectionExtensions
         // Wave E (MF10): genealogy, rework, close reconciliation + variance ledger
         services.AddScoped<IGenealogyService, GenealogyService>();
         services.AddScoped<IAssetsRepository, AssetsRepository>();
+        // ASSETS-deep P1 — books & depreciation engine (042/046/047/049/050)
+        services.AddScoped<IAssetBooksRepository, AssetBooksRepository>();
+        services.AddScoped<IAssetBooksService, AssetBooksService>();
         services.AddScoped<IAuditRepository, AuditRepository>();
         services.AddScoped<IFiscalPeriodRepository, FiscalPeriodRepository>();
         services.AddScoped<IAccountRepository, AccountRepository>();
