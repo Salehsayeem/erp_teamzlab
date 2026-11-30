@@ -72,6 +72,11 @@ public static class ServiceCollectionExtensions
         services.AddScoped<IAssetCapitalizationService, AssetCapitalizationService>();
         services.AddScoped<IAssetStructureService, AssetStructureService>();
         services.AddScoped<IAssetCountService, AssetCountService>();
+        // ASSETS-deep P4 — project cost control + timesheets (Q-A4 seam)
+        services.AddScoped<IProjectCostService, ProjectCostService>();
+        services.AddScoped<IProjectTimesheetService, ProjectTimesheetService>();
+        // ASSETS-deep P5 — billing & revenue handoff (015/016/017/020)
+        services.AddScoped<IProjectBillingService, ProjectBillingService>();
         services.AddScoped<IAuditRepository, AuditRepository>();
         services.AddScoped<IFiscalPeriodRepository, FiscalPeriodRepository>();
         services.AddScoped<IAccountRepository, AccountRepository>();

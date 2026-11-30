@@ -44,3 +44,63 @@ public record RecordCountScanRequest(string AssetId, string? CountedLocationId, 
 
 public record CreateTimelineLinkRequest(string SourceId, string Treatment, string? CapitalizationEventId, string? Reason);
 public record UnlinkTimelineLinkRequest(string Reason);
+
+// --- P4: project cost control (ERP-ASSETS-002ext/003ext/005..014/019ext) -----------------------
+
+public record CreateWbsGroupRequest(string Code, string Name, decimal BudgetAmount);
+public record ReclassifyTaskRequest(string TaskId, string Reason);
+public record ProjectStatusRequest(ProjectStatus To);
+
+public record CreateBaselineRequest(DateOnly EffectiveDate, decimal BudgetAmount, DateOnly? FinishDate,
+    string? ScopeNote, string? Reason);
+
+public record CreateBudgetLineRequest(string Category, string PeriodId, DateOnly PeriodStart,
+    DateOnly PeriodEnd, decimal Amount, OverLimitPolicy OverLimitPolicy);
+
+public record CreateAssignmentRequest(string? WorkerId, string? RoleDemand, decimal CapacityPercent,
+    DateOnly FromDate, DateOnly ToDate);
+
+public record CreateProjectTimeEntryRequest(string WorkerId, DateOnly WorkDate, decimal Hours,
+    string? TaskId, bool? Billable);
+public record AdjustProjectTimeEntryRequest(decimal Hours);
+
+public record CreateTimesheetRequest(string WorkerId, DateOnly PeriodStart, DateOnly PeriodEnd);
+public record SubmitTimesheetRequest(List<string> EntryIds);
+public record TimesheetAdjustmentRequest(string EntryId, decimal ApprovedHours);
+public record ApproveTimesheetRequest(List<TimesheetAdjustmentRequest>? Adjustments);
+public record ReturnTimesheetRequest(string Reason);
+
+public record CreateExpenseRequest(string Category, DateOnly ExpenseDate, decimal Amount, string Currency,
+    string? TaskId, bool? Reimbursable, bool? Billable, string? AttachmentRef, string? WaiverReason);
+
+public record CreateCommitmentRequest(string SourceSystemId, int SourceVersion, string SourceType,
+    string Category, string PeriodId, decimal Amount);
+public record AmendCommitmentRequest(int NewVersion, decimal Amount, string Reason);
+public record ReleaseCommitmentRequest(decimal Amount, string Reason);
+
+public record CreateActualRequest(string SourceKey, string Category, string PeriodId,
+    DateOnly AccountingDate, decimal Amount);
+public record ReverseActualRequest(string Reason);
+
+public record CreateChangeRequestRequest(string Title, string? ScopeImpact, decimal? BudgetImpact,
+    DateOnly? RequestedEffectiveDate);
+public record RejectChangeRequestRequest(string Rationale);
+
+public record ClosureWaiverRequest(string Reason, DateTimeOffset ExpiresAt);
+public record ReopenProjectRequest(string Reason);
+
+// --- P5: project billing & revenue handoff (015/016/017/020) -----------------------------------
+
+public record CreateMilestoneRequest(string ContractVersion, string Name, decimal? Amount,
+    decimal? Percentage, string? DueRule);
+public record MilestoneEvidenceRequest(string EvidenceType, string EvidenceRef, DateOnly EvidencedAt);
+public record RevokeMilestoneEvidenceRequest(string Reason);
+public record CreateRateCardRequest(string ContractVersion, string Role, decimal Rate, string Currency,
+    DateOnly EffectiveFrom, DateOnly? EffectiveTo, int? Precedence);
+public record CreateTmBillingRunRequest(string ContractVersion, DateOnly PeriodStart, DateOnly PeriodEnd,
+    decimal? CapAmount);
+public record CreateRevrecExportRequest(string BatchKey, string? ContractVersion,
+    DateOnly? PeriodStart, DateOnly? PeriodEnd);
+public record CreateCurrencyConversionRequest(DateOnly ConversionDate, decimal Amount,
+    string SourceCurrency, string TargetCurrency);
+public record RevalueCurrencyConversionRequest(DateOnly ConversionDate, string? Reason);

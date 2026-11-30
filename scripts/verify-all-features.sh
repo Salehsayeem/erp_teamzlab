@@ -425,3 +425,74 @@ expect_status 200 "GET /assets/{id}/timeline (054 read-projection)"
 expect_json "Array.isArray(j.data.maintenance) && Array.isArray(j.data.links)" "true" "timeline carries maintenance + links arrays"
 req GET /api/v1/asset-count-campaigns "$AMAKER"
 expect_status 200 "GET /asset-count-campaigns (maker role reads campaigns)"
+
+say "ASSETS-deep P4: project cost control — wbs/baselines/budgets/commitments/actuals/expenses/change-requests/waiver (002ext/003ext/005-014/019ext)"
+# section-scoped P4 block — textual union with the P1/P2 blocks above (fresh project only).
+req POST /api/v1/projects "$ASSETS" "{\"name\":\"Smoke P4 Project $RUN\",\"budget\":10000,\"managerId\":\"U-001\"}"
+expect_status 201 "POST /projects (P4 fixture)"
+PRJ=$(printf '%s' "$BODY" | jget 'j.data.id')
+req POST "/api/v1/projects/$PRJ/status" "$ASSETS" '{"to":"Active"}'
+expect_status 200 "lifecycle Planned -> Active (002ext machine)"
+req POST "/api/v1/projects/$PRJ/status" "$ASSETS" '{"to":"Closed"}'
+expect_status 409 "Planned -> Closed refused by the transition guard (002 AC2)"
+req POST "/api/v1/projects/$PRJ/wbs-groups" "$ASSETS" "{\"code\":\"SITE\",\"name\":\"Site works\",\"budgetAmount\":5000}" "Idempotency-Key: $RUN-wbs"
+expect_status 201 "POST wbs-groups (single-level WBS, Q-A6)"
+WG=$(printf '%s' "$BODY" | jget 'j.data.id')
+req POST "/api/v1/projects/$PRJ/tasks" "$ASSETS" '{"name":"Smoke WBS task","hoursEstimate":8}'
+expect_status 201 "POST /projects/{id}/tasks (P4 child task)"
+TSK=$(printf '%s' "$BODY" | jget 'j.data.id')
+req POST "/api/v1/projects/$PRJ/wbs-groups/$WG/reclassifications" "$AMAKER" "{\"taskId\":\"$TSK\",\"reason\":\"smoke\"}"
+expect_status 403 "maker-only role cannot reclassify posted work (projects:approve gate)"
+req POST "/api/v1/projects/$PRJ/wbs-groups/$WG/reclassifications" "$ACHECK" "{\"taskId\":\"$TSK\",\"reason\":\"smoke\"}"
+expect_status 200 "checker reclassifies the task into the group (authorized event)"
+req GET "/api/v1/projects/$PRJ/wbs-groups" "$AMAKER"
+expect_status 200 "GET wbs-groups (maker reads the rollup)"
+expect_json '(j.data.find(g=>g.code==="SITE")||{rollupHoursEstimate:0}).rollupHoursEstimate===8' "true" "rollup identity: group total = sum of children (003 AC3)"
+req POST "/api/v1/projects/$PRJ/baselines" "$ASSETS" "{\"effectiveDate\":\"$(date +%F)\",\"budgetAmount\":10000}"
+expect_status 201 "POST baselines (pending v1 snapshot)"
+BL=$(printf '%s' "$BODY" | jget 'j.data.id')
+req POST "/api/v1/projects/$PRJ/baselines/$BL/approvals" "$ASSETS" '{}'
+expect_status 409 "proposer cannot approve their own baseline (maker-checker)"
+req POST "/api/v1/projects/$PRJ/baselines/$BL/approvals" "$ACHECK" '{}'
+expect_status 200 "checker approves baseline v1 (immutable snapshot)"
+req POST "/api/v1/projects/$PRJ/budget-lines" "$ASSETS" "{\"category\":\"Materials\",\"periodId\":\"$(date +%Y-%m)\",\"periodStart\":\"$(date +%Y-%m-01)\",\"periodEnd\":\"$(date +%Y-%m-28)\",\"amount\":1000,\"overLimitPolicy\":\"Block\"}"
+expect_status 201 "POST budget-lines (project+category+period, Q-A6)"
+req POST "/api/v1/projects/$PRJ/commitments" "$ASSETS" "{\"sourceSystemId\":\"PO-SMK-$RUN\",\"sourceVersion\":1,\"sourceType\":\"PurchaseOrder\",\"category\":\"Materials\",\"periodId\":\"$(date +%Y-%m)\",\"amount\":100}" "Idempotency-Key: $RUN-cmt"
+expect_status 201 "POST commitments (consumes the commitments column)"
+CMT=$(printf '%s' "$BODY" | jget 'j.data.id')
+req POST "/api/v1/projects/$PRJ/commitments" "$ASSETS" "{\"sourceSystemId\":\"PO-SMK-$RUN\",\"sourceVersion\":1,\"sourceType\":\"PurchaseOrder\",\"category\":\"Materials\",\"periodId\":\"$(date +%Y-%m)\",\"amount\":100}"
+expect_status 200 "same source id+version replays the SAME commitment (011 AC1)"
+req POST "/api/v1/projects/$PRJ/actuals" "$ASSETS" "{\"sourceKey\":\"ACT-SMK-$RUN\",\"category\":\"Materials\",\"periodId\":\"$(date +%Y-%m)\",\"accountingDate\":\"$(date +%F)\",\"amount\":200}" "Idempotency-Key: $RUN-act"
+expect_status 201 "POST actuals (idempotent source key)"
+ACT=$(printf '%s' "$BODY" | jget 'j.data.id')
+req POST "/api/v1/projects/$PRJ/actuals" "$ASSETS" "{\"sourceKey\":\"ACT-SMK-$RUN\",\"category\":\"Materials\",\"periodId\":\"$(date +%Y-%m)\",\"accountingDate\":\"$(date +%F)\",\"amount\":200}"
+expect_status 200 "replay of the same source key returns the SAME actual (012 AC1)"
+req GET "/api/v1/projects/$PRJ/budget-lines" "$ASSETS"
+expect_status 200 "GET budget-lines (consumption board)"
+expect_json '(j.data.find(l=>l.category==="Materials")||{}).available===700' "true" "budget identity: 1000 - 200 actuals - 100 commitments = 700 (013 AC1)"
+req POST "/api/v1/projects/$PRJ/actuals" "$ASSETS" "{\"sourceKey\":\"ACT-SMK-OV-$RUN\",\"category\":\"Materials\",\"periodId\":\"$(date +%Y-%m)\",\"accountingDate\":\"$(date +%F)\",\"amount\":800}"
+expect_status 409 "over-limit under the block policy refused (013 AC2)"
+req POST "/api/v1/projects/$PRJ/actuals/$ACT/reversals" "$ACHECK" '{"reason":"smoke correction"}'
+expect_status 201 "reversal is a NEW linked row — posted actual immutable (012 AC2)"
+req POST "/api/v1/projects/$PRJ/expenses" "$ASSETS" "{\"category\":\"Travel\",\"expenseDate\":\"$(date +%F)\",\"amount\":5000,\"currency\":\"BDT\"}"
+expect_status 400 "over-threshold expense without evidence refused (010 AC2)"
+req POST "/api/v1/projects/$PRJ/expenses" "$ASSETS" "{\"category\":\"Travel\",\"expenseDate\":\"$(date +%F)\",\"amount\":250,\"currency\":\"BDT\"}"
+expect_status 201 "below-threshold expense posts"
+req POST "/api/v1/projects/$PRJ/time-entries" "$ASSETS" "{\"workerId\":\"WKR-NONE\",\"workDate\":\"$(date +%F)\",\"hours\":0}"
+expect_status 400 "zero-duration time entry rejected (008 AC1)"
+req POST "/api/v1/projects/$PRJ/change-requests" "$ASSETS" "{\"title\":\"Smoke CR $RUN\",\"budgetImpact\":250}"
+expect_status 201 "POST change-requests (pending, non-effective)"
+CR=$(printf '%s' "$BODY" | jget 'j.data.id')
+req POST "/api/v1/projects/$PRJ/change-requests/$CR/approvals" "$AMAKER" '{}'
+expect_status 403 "maker-only role cannot approve change requests"
+req POST "/api/v1/projects/$PRJ/change-requests/$CR/approvals" "$ACHECK" '{}'
+expect_status 200 "checker approves CR (effective revision lands)"
+req GET "/api/v1/projects/$PRJ/baselines/variance" "$ASSETS"
+expect_status 200 "GET baselines/variance (unbaselined label never zero-variance)"
+expect_json 'j.data.basis==="baselined"&&j.data.variance.budget===250' "true" "variance vs the untouched v1 snapshot after the CR (005 AC2)"
+req POST "/api/v1/projects/$PRJ/closure-waivers" "$AMAKER" "{\"reason\":\"smoke\",\"expiresAt\":\"2030-01-01T00:00:00Z\"}"
+expect_status 403 "maker-only role cannot grant closure waivers (019 AC2 authorized role)"
+req POST "/api/v1/projects/$PRJ/closure-waivers" "$ACHECK" "{\"reason\":\"smoke deadline\",\"expiresAt\":\"2030-01-01T00:00:00Z\"}" "Idempotency-Key: $RUN-wvr"
+expect_status 201 "closure waiver granted (authorized role + reason + expiry)"
+req GET "/api/v1/projects/$PRJ/closure-waivers" "$ASSETS"
+expect_status 200 "GET closure-waivers (current grant readable)"

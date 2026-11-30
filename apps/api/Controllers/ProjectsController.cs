@@ -57,8 +57,45 @@ public sealed class ProjectsController(IProjectService projects) : ControllerBas
     public IResult Close(string id)
     {
         // maker-checker + gate live in the service (019): creator-blocked, then projects:approve,
-        // then the open-task gate listing offending ids
+        // then the open-task gate listing offending ids; an unexpired waiver (019ext) authorizes
+        // closing across the gate
         var (data, code, message) = projects.Close(CurrentUser.From(HttpContext), id);
         return code is null ? Envelope.Ok<object>(data!) : Envelope.Fail(code, message!, ErrorStatus.StatusFor(code));
     }
+
+    // ---- P4 002ext: lifecycle machine — every transition returns its guard codes -------------
+
+    [HttpPost("{id}/status")]
+    public IResult Transition(string id, ProjectStatusRequest request)
+    {
+        var u = CurrentUser.From(HttpContext);
+        if (!u.Has("projects:write")) return Envelope.Fail("FORBIDDEN", "projects:write permission required.", 403);
+        var (data, code, message) = projects.Transition(u, id, request.To);
+        return code is null ? Envelope.Ok<object>(data!) : Envelope.Fail(code, message!, ErrorStatus.StatusFor(code));
+    }
+
+    // ---- P4 019ext: closure waiver + the distinct audited reopen ------------------------------
+
+    [HttpGet("{id}/closure-waivers")]
+    public IResult GetWaiver(string id)
+    {
+        var u = CurrentUser.From(HttpContext);
+        if (!u.Has("projects:read")) return Envelope.Fail("FORBIDDEN", "projects:read permission required.", 403);
+        var (data, code, message) = projects.GetWaiver(id);
+        return code is null ? Envelope.Ok<object>(data) : Envelope.Fail(code, message!, ErrorStatus.StatusFor(code));
+    }
+
+    [HttpPost("{id}/closure-waivers")]
+    public IResult GrantWaiver(string id, ClosureWaiverRequest request) => Idem.Wrap(HttpContext, () =>
+    {
+        var (data, code, message) = projects.GrantWaiver(CurrentUser.From(HttpContext), id, request);
+        return code is null ? (Envelope.OkBody(data!), 201) : (Envelope.FailBody(code, message!), ErrorStatus.StatusFor(code));
+    });
+
+    [HttpPost("{id}/reopen")]
+    public IResult Reopen(string id, ReopenProjectRequest request) => Idem.Wrap(HttpContext, () =>
+    {
+        var (data, code, message) = projects.Reopen(CurrentUser.From(HttpContext), id, request);
+        return code is null ? (Envelope.OkBody(data!), 200) : (Envelope.FailBody(code, message!), ErrorStatus.StatusFor(code));
+    });
 }

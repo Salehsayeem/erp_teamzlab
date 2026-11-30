@@ -96,6 +96,25 @@ public sealed class AssetsRepository(ErpDbContext db, EntityContext ec) : IAsset
     public void SetAssetInServiceDate(object asset, DateTimeOffset inServiceDate) => Set(asset, nameof(FixedAsset.InServiceDate), inServiceDate);
     public void SetEventJournal(object assetEvent, string journalId) => Set(assetEvent, nameof(AssetEvent.JournalId), journalId);
     public void SetProjectStatus(object project, ProjectStatus status) => Set(project, nameof(Project.Status), status);
+    // P4 governance stamps (019ext): closure data survives a reopen — reopen writes its own columns
+    public void SetProjectClosureStamp(object project, string closedBy, DateTimeOffset closedAt)
+    {
+        Set(project, nameof(Project.ClosedBy), closedBy);
+        Set(project, nameof(Project.ClosedAt), closedAt);
+    }
+    public void SetProjectReopenStamp(object project, string reopenedBy, DateTimeOffset reopenedAt, string reason)
+    {
+        Set(project, nameof(Project.ReopenedBy), reopenedBy);
+        Set(project, nameof(Project.ReopenedAt), reopenedAt);
+        Set(project, nameof(Project.ReopenReason), reason);
+        Set(project, nameof(Project.Status), ProjectStatus.Active);
+    }
+    public void SetProjectWaiver(object project, string reason, string grantedBy, DateTimeOffset expiresAt)
+    {
+        Set(project, nameof(Project.ClosureWaiverReason), reason);
+        Set(project, nameof(Project.ClosureWaiverBy), grantedBy);
+        Set(project, nameof(Project.ClosureWaiverExpiresAt), expiresAt);
+    }
     public void SetTaskDone(object task, decimal hoursActual)
     {
         Set(task, nameof(ProjectTask.HoursActual), hoursActual);

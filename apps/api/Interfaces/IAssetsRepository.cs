@@ -40,6 +40,11 @@ public interface IAssetsRepository
     ProjectTask? FindTask(string projectId, string taskId);
     void AddTask(ProjectTask task);
     void SetTaskDone(object task, decimal hoursActual);
+    // P4 002ext/019ext governance stamps — the audit trail carries the full history; the row
+    // carries only the current closure/waiver/reopen state (reopen never erases closure data)
+    void SetProjectClosureStamp(object project, string closedBy, DateTimeOffset closedAt);
+    void SetProjectReopenStamp(object project, string reopenedBy, DateTimeOffset reopenedAt, string reason);
+    void SetProjectWaiver(object project, string reason, string grantedBy, DateTimeOffset expiresAt);
 
     // service cases
     List<ServiceCase> AllCases();
