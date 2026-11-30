@@ -375,6 +375,19 @@ public class AssetsDeepP4Tests : IClassFixture<TestApiFactory>
         }, Writer);
         Assert.Equal(HttpStatusCode.Conflict, blocked.StatusCode);
         Assert.Equal("BUDGET_EXCEEDED", ErrCode(await Json(blocked)));
+
+        // 012 correction discipline (fix round F-1): a free-standing NEGATIVE actual would
+        // release budget with no reversal linkage and no approval — refused; credits ride
+        // the linked-reversal path only
+        var negative = await PostAsync($"/api/v1/projects/{projectId}/actuals", new
+        {
+            sourceKey = $"ACT-{_run}-NEG", category = "Materials", periodId = $"{Today:yyyy-MM}",
+            accountingDate = Today, amount = -200m,
+        }, Writer);
+        Assert.Equal(HttpStatusCode.BadRequest, negative.StatusCode);
+        Assert.Equal("VALIDATION_ERROR", ErrCode(await Json(negative)));
+        Assert.Equal(700m, LineField(await GetAsync($"/api/v1/projects/{projectId}/budget-lines", Writer),
+            "Materials", "available"));
         _ = actualId; // referenced by the reversal suite below
 
         // warn policy: posts through, reports the overshoot, and RETAINS the negative available
