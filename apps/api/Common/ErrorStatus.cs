@@ -34,6 +34,9 @@ public static class ErrorStatus
         // ASSETS-deep P2 — brief-pinned 400 (043 AC1): an unapproved source cost is a
         // request-shape failure (hold it out with a reason), not a stored-state conflict
         "SOURCE_LINE_INELIGIBLE" => 400,
+        // ASSETS-deep P3 — brief-pinned 400 (057 AC3): lease liability/term derivation is refused
+        // as a request-shape error — the fixed-asset module never measures leases itself
+        "LEASE_MEASUREMENT_UNSUPPORTED" => 400,
         "FORBIDDEN" or "DELEGATION_SCOPE_DENIED" or "DISPOSITION_SOD_ERROR" => 403,
         _ when code.EndsWith("_NOT_FOUND", StringComparison.Ordinal) => 404,
         _ => 409,

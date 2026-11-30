@@ -90,14 +90,14 @@ public class AssetsDeepP3Tests : IClassFixture<TestApiFactory>
         var twoDaysAgo = DateTimeOffset.UtcNow.AddDays(-2);
 
         var transfer = await PostAsync($"/api/v1/assets/{asset}/transfers",
-            new { toLocationId = "LOC-A2", effectiveAt = twoDaysAgo }, Writer);
+            new { toLocationId = "LOC-B1", effectiveAt = twoDaysAgo }, Writer);
         Assert.Equal(HttpStatusCode.Created, transfer.StatusCode);
 
         // after the effective instant → the new location, with the accountable actor named
         var afterRes = await GetRawAsync($"/api/v1/assets/{asset}/custody-as-of?date={DateTime.UtcNow:yyyy-MM-dd}", Writer);
         Assert.Equal(HttpStatusCode.OK, afterRes.StatusCode);
         var after = await Json(afterRes);
-        Assert.Equal("LOC-A2", after.GetProperty("data").GetProperty("locationId").GetString());
+        Assert.Equal("LOC-B1", after.GetProperty("data").GetProperty("locationId").GetString());
         Assert.NotNull(after.GetProperty("data").GetProperty("custodianId").GetString());
 
         // before the effective instant → the historical (from) location (051 AC3)
@@ -466,14 +466,19 @@ public class AssetsDeepP3Tests : IClassFixture<TestApiFactory>
         Assert.Equal("GL_PERIOD_NOT_FINAL", (await Json(earlyFinal)).GetProperty("error").GetProperty("code").GetString());
 
         // AC2: a ledger-only drift breaks the identity — the NEXT recon carries the mismatch and
-        // the mismatch blocks sign-off even with the period final
-        var drift = await PostAsync("/api/v1/journals", new
-        {
-            memo = $"Register drift fixture {_run}",
-            lines = new object[] { new { accountCode = "1600", accountName = "Fixed Asset - Cost", debit = 999m, credit = 0m },
-                                   new { accountCode = "6399", accountName = "Drift", debit = 0m, credit = 999m } },
-        }, Checker, $"ARR-{_run}-drift");
-        Assert.Equal(HttpStatusCode.Created, drift.StatusCode);
+        // the mismatch blocks sign-off even with the period final. Planted RAW (the journals API
+        // validates against the chart of accounts, which has no 1600 row — the asset module's
+        // own journals carry these control codes as line constants; PlantReceipts precedent).
+        var options = new DbContextOptionsBuilder<ErpDbContext>().UseNpgsql(_factory.ConnectionString).Options;
+        using var db = new ErpDbContext(options);
+        var drift = new Erp.Api.Journal($"J-P3DRIFT-{_run}", "T-001", "LE-001", Erp.Api.JournalStatus.Posted,
+            $"Register drift fixture {_run}",
+            new List<Erp.Api.JournalLine> {
+                new("1600", "Fixed Asset - Cost", 999m, 0m),
+                new("6399", "Drift", 0m, 999m),
+            }, DateTimeOffset.UtcNow, Checker);
+        db.Journals.Add(drift);
+        db.SaveChanges();
 
         var recon2 = await PostAsync("/api/v1/asset-register-reconciliations",
             new { periodId, bookCode = "CORPORATE" }, Writer, $"ARR-{_run}-2");

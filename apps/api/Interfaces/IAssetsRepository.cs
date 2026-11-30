@@ -12,8 +12,10 @@ public interface IAssetsRepository
     void SetAssetStatus(object asset, AssetStatus status);
     void SetAssetLocation(object asset, string locationId);
     void SetAssetAccumulated(object asset, decimal accumulatedDepreciation);
+    void SetAssetCost(object asset, decimal cost); // 053 revaluation register effect (audited old→new stays in the event)
     void SetAssetSourceProject(object asset, string? sourceProjectId);
     void SetAssetInServiceDate(object asset, DateTimeOffset inServiceDate);
+    void SetAssetSettlementPending(object asset, bool pending); // 055 ext estimate-proceeds flag
     List<FixedAsset> DepreciableAssets(); // Active with remaining depreciable basis
 
     // asset events (proposals are events with JournalId ""; approval stamps the journal id)

@@ -170,7 +170,8 @@ public sealed class AssetsController(IAssetService assets, IAssetBooksService bo
         if (err is not null) return (Envelope.FailBody("VALIDATION_ERROR", err), 400);
         var u = CurrentUser.From(HttpContext);
         if (!u.Has("assets:write")) return (Envelope.FailBody("FORBIDDEN", "assets:write permission required."), 403);
-        var (data, code, message) = assets.ProposeDisposal(u, id, request.Proceeds, request.Reason);
+        var (data, code, message) = assets.ProposeDisposal(u, id, request.Proceeds, request.Reason,
+            request.RetiredOn, request.ProceedsEstimated); // 055 ext bounds + estimate flag
         return code is null ? (Envelope.OkBody(data!), 201) : (Envelope.FailBody(code, message!), ErrorStatus.StatusFor(code));
     });
 
