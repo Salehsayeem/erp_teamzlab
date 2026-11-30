@@ -87,3 +87,17 @@ The task's hard rule says structural ambiguity → report BLOCKED, and merging a
 | feat/assets-deep-p5-api (pair-1 result) | `2dfaf47` — **pushed** |
 | feat/assets-deep-p7-api (pair-2 result) | `4e2ae83` — **pushed** |
 | dev-sayeem on origin | still `4ca45cf` (untouched — push withheld) |
+
+## ADDENDUM — controller ruled option (A); P3 merged; LANDED + PUSHED (2026-12-01)
+
+P3 merge `8cae2e5` (on top of the ruling-note commit `b19a9ff`): 9 conflicts, all keep-both — ErrorStatus (P3's `LEASE_MEASUREMENT_UNSUPPORTED` 400), ServiceCollectionExtensions (3 registrations), ErpDbContext doc-prefix list (P3's `arv/adh/adhe/ale/aip/arr` joined the merged run), snapshot (only LastMigrationId conflicted — P3's table hunks auto-merged; kept `20261130185112_AddAssetsDeepP7`), AssetsRequests + Models (P3 DTO/model blocks), smoke (P3 section), progress.md (add/add: HEAD's repo ledger + P3's branch-local stub, preserved under a `---` separator). All 6 P3 tables ctx=1/snap=1/migration=1; chain now exactly `20261129194254 → 20261130094259 → 20261130094618 → 20261130094850 → 20261130104122 → 20261130185112`; has-pending CLEAN (no pins anywhere in the whole union).
+
+Re-gates: FULL sequential **512/512** (503 + P3's 9); guard **487 en+bn**; tsc **0**; web build green; fresh-chain P3 9/9 → P4 14/14. (Two suite runs were reaped by the harness under system memory pressure mid-union — not command failures; the green run completed.)
+
+LIVE smoke (port 5101, throwaway DBs only, never 5000/5433, nothing dropped):
+- DB `erp_union_final_1796072123`: **2 FAILs** — P6 smoke's WO completion 409 `WO_COMPLETION_BLOCKED` + summary cascade. Root cause: P7's F-2 acceptance gate (evidenceRef must reference a real row) never reached the smoke script — only the pinned fixture was amended (`e462abe`).
+- DB `erp_union_final_1796072927`: **23 FAILs**, one root cause — fixtures stamped local date (2026-12-01, UTC+8) while the API resolves tax points/period coverage in UTC (2026-11-30): `TAX_CODE_NOT_EFFECTIVE` + empty period picks cascading through workpapers/GL-recon/AP/actuals. The script last ran green when local==UTC date.
+- Fixes `6e62dc8`: smoke now captures a REAL acceptance-evidence row before closure (mirrors the amended fixture) and all fixture dates run `date -u`.
+- DB `erp_union_final_1796073178`: **276 PASS / 0 FAIL**, all 17 sections incl. P3/P4/P6.
+
+Landing row appended to docs/06_Plan.md; ledger updated; **dev-sayeem pushed at `d2f1cc3`** (head chain: 50f0765 → 2fb03fb → 287d0f9 → e7a86b6 → 9b7aa7c → 431f013 → b19a9ff → 8cae2e5 → 6e62dc8 → d2f1cc3). main untouched.
