@@ -590,6 +590,34 @@ public class AssetsDeepP3Tests : IClassFixture<TestApiFactory>
         }
     }
 
+    // C1 fix-round pin (059 AC1): a depreciation run CREDITS 1500 (contra asset), so the ledger
+    // accumulated term of the variance identity is a credit-normal balance. Every earlier recon
+    // fixture ran on accum=0, which is exactly why the wrong-sign identity passed 8/8 — this test
+    // runs a real depreciation cycle first and pins variance == 0 on a reconciled ledger.
+    [Fact]
+    public async Task Recon_Variance_With_Depreciated_Register_Stays_Zero()
+    {
+        var asset = await SeedActiveAsset($"RECD-{_run}", 10000m);
+
+        var run = await PostAsync("/api/v1/assets/depreciation-runs",
+            new { periodId = $"DR-{_run}", book = "CORPORATE" }, Checker, $"DR-{_run}");
+        Assert.Equal(HttpStatusCode.OK, run.StatusCode);
+        var amount = (await Json(run)).GetProperty("data").GetProperty("totalAmount").GetDecimal();
+        Assert.True(amount > 0m); // Dr 6400 expense / Cr 1500 accumulated across the register
+
+        var periodId = await PeriodContaining(DateOnly.FromDateTime(DateTime.UtcNow));
+        var recon = await PostAsync("/api/v1/asset-register-reconciliations",
+            new { periodId, bookCode = "CORPORATE" }, Writer, $"ARRD-{_run}");
+        Assert.Equal(HttpStatusCode.Created, recon.StatusCode);
+        var r = (await Json(recon)).GetProperty("data").GetProperty("reconciliation");
+
+        // the ledger's 1500 balance is the CONTRA magnitude (credit-normal), equal to the
+        // register's accumulated depreciation — never a negative that double-counts the NBV gap
+        Assert.Equal(r.GetProperty("registerAccumulated").GetDecimal(),
+            r.GetProperty("ledgerAccumulated").GetDecimal());
+        Assert.Equal(0m, r.GetProperty("variance").GetDecimal()); // reconciled ledger → sign-off stays possible
+    }
+
     private async Task<int> JournalCount()
     {
         var data = (await GetAsync("/api/v1/journals", Checker)).GetProperty("data");
