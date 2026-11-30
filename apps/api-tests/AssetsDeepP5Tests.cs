@@ -23,7 +23,10 @@ using Xunit;
 //
 // Writer/checker pairing mirrors P4: U-005 assets_officer (R-ASSETS: projects:read/write/
 // approve + pmb:write) prepares, U-001 admin (*) checks, U-016 assets maker (R-ASSETS2 — no
-// pmb:write) sweeps the 403 gates. House TDD: every test was witnessed RED (404s) pre-landing.
+// pmb:write, no projects:approve) sweeps the 403 gates. House TDD: the RED suite commit
+// precedes all implementation (order verified; the failing-run output itself was not
+// captured in the commit body — corrected per review M-6), and every fix-round test was
+// witnessed RED before its fix landed.
 
 namespace Erp.Api.Tests;
 
@@ -355,6 +358,39 @@ public class AssetsDeepP5Tests : IClassFixture<TestApiFactory>
         Assert.Equal(100m, stored.GetProperty("appliedAmount").GetDecimal());
     }
 
+    // ---- fix F-1: the cap accumulates over the CONTRACT period, not per run ------------
+
+    [Fact]
+    public async Task Contract_Cap_Consumption_Accumulates_Across_Runs()
+    {
+        var projectId = await SeedActiveProject();
+        var w1 = await SeedWorker();
+        var w2 = await SeedWorker();
+        await SeedApprovedBillableTime(projectId, w1, 6m, Today);
+        await SeedApprovedBillableTime(projectId, w2, 6m, Today);
+        await SeedRateCard(projectId, "V1", "STAFF", 20m, Today.AddDays(-1));
+
+        var first = await PostAsync($"/api/v1/projects/{projectId}/tm-billing-runs",
+            new { contractVersion = "V1", periodStart = Today.AddDays(-7), periodEnd = Today.AddDays(7),
+                  capAmount = 100m }, Writer);
+        Assert.Equal(HttpStatusCode.Created, first.StatusCode);
+        var run1 = (await Json(first)).GetProperty("data");
+        Assert.Equal(100m, run1.GetProperty("appliedAmount").GetDecimal());
+        Assert.Equal(0m, run1.GetProperty("capBalance").GetDecimal());
+
+        // the same contract cap is already exhausted by run 1 — run 2 charges nothing
+        var second = await PostAsync($"/api/v1/projects/{projectId}/tm-billing-runs",
+            new { contractVersion = "V1", periodStart = Today.AddDays(-7), periodEnd = Today.AddDays(7),
+                  capAmount = 100m }, Writer);
+        Assert.Equal(HttpStatusCode.Created, second.StatusCode);
+        var run2 = (await Json(second)).GetProperty("data");
+        Assert.Empty(run2.GetProperty("lines").EnumerateArray());
+        Assert.Equal(0m, run2.GetProperty("appliedAmount").GetDecimal());
+        Assert.Equal(0m, run2.GetProperty("capBalance").GetDecimal());
+        Assert.Contains(run2.GetProperty("excluded").EnumerateArray(),
+            e => e.GetProperty("reason").GetString() == "CAP_EXHAUSTED");
+    }
+
     // ---- 016 AC3 integrity: a source line is charged at most once ----------------------
 
     [Fact]
@@ -489,6 +525,71 @@ public class AssetsDeepP5Tests : IClassFixture<TestApiFactory>
             e => e.GetProperty("reason").GetString() == "MEASURE_INPUT_MISSING");
     }
 
+    // ---- fix M-3: a supplied period filters charge events; milestones keep own dates ---
+
+    [Fact]
+    public async Task Revrec_Period_Filters_Charge_Events_But_Milestones_Keep_Own_Dates()
+    {
+        var projectId = await SeedActiveProject();
+        var workerId = await SeedWorker();
+        var milestoneId = await SeedEligibleMilestone(projectId, "V1", 5000m, null);
+        await SeedApprovedBillableTime(projectId, workerId, 4m, Today);
+        await SeedRateCard(projectId, "V1", "STAFF", 20m, Today.AddDays(-1));
+        var run = await PostAsync($"/api/v1/projects/{projectId}/tm-billing-runs",
+            new { contractVersion = "V1", periodStart = Today.AddDays(-7), periodEnd = Today.AddDays(7) }, Writer);
+        Assert.Equal(HttpStatusCode.Created, run.StatusCode);
+
+        var export = await PostAsync($"/api/v1/projects/{projectId}/revrec-exports",
+            new { batchKey = $"B-{_run}-{Guid.NewGuid():N}"[..16], contractVersion = "V1",
+                  periodStart = Today.AddMonths(2), periodEnd = Today.AddMonths(3) }, Writer);
+        Assert.Equal(HttpStatusCode.Created, export.StatusCode);
+        var events = (await Json(export)).GetProperty("data").GetProperty("events");
+        // charge lines sit outside the requested window → excluded from the events
+        Assert.DoesNotContain(events.EnumerateArray(),
+            e => e.GetProperty("eventType").GetString() == "TM_CHARGE");
+        // milestone events are contract-version-scoped and dated at approval — they are
+        // never period-filtered (their own date semantics)
+        Assert.Contains(events.EnumerateArray(), e =>
+            e.GetProperty("eventType").GetString() == "MILESTONE_BILLING"
+            && e.GetProperty("lineage").GetProperty("milestoneId").GetString() == milestoneId);
+    }
+
+    // ---- fix M-4: batchKey replay with DIFFERING filters conflicts ----------------------
+
+    [Fact]
+    public async Task Batch_Key_Replay_With_Different_Filter_Conflicts()
+    {
+        var projectId = await SeedActiveProject();
+        await SeedEligibleMilestone(projectId, "V1", 1000m, null);
+        var batchKey = $"B-{_run}-{Guid.NewGuid():N}"[..16];
+        var first = await PostAsync($"/api/v1/projects/{projectId}/revrec-exports",
+            new { batchKey, contractVersion = "V1" }, Writer);
+        Assert.Equal(HttpStatusCode.Created, first.StatusCode);
+
+        var replay = await PostAsync($"/api/v1/projects/{projectId}/revrec-exports",
+            new { batchKey, contractVersion = "V2" }, Writer);
+        Assert.Equal(HttpStatusCode.Conflict, replay.StatusCode);
+        Assert.Equal("BATCH_FILTER_CONFLICT", ErrCode(await Json(replay)));
+    }
+
+    // ---- fix M-5: the currency master is validated on the same-currency branch too -----
+
+    [Fact]
+    public async Task Same_Currency_Conversion_Still_Validates_The_Master()
+    {
+        var projectId = await SeedActiveProject();
+        var bad = await PostAsync($"/api/v1/projects/{projectId}/currency-conversions",
+            new { conversionDate = Today, amount = 50m, sourceCurrency = "XXYZ", targetCurrency = "XXYZ" }, Writer);
+        Assert.Equal(HttpStatusCode.BadRequest, bad.StatusCode);
+        Assert.Equal("VALIDATION_ERROR", ErrCode(await Json(bad)));
+
+        var good = await PostAsync($"/api/v1/projects/{projectId}/currency-conversions",
+            new { conversionDate = Today, amount = 50m, sourceCurrency = "BDT", targetCurrency = "BDT" }, Writer);
+        Assert.Equal(HttpStatusCode.Created, good.StatusCode);
+        var row = (await Json(good)).GetProperty("data");
+        Assert.Equal(50m, row.GetProperty("targetAmount").GetDecimal());
+    }
+
     // ---- 020 AC1/AC2: conversion metadata; revaluation writes a NEW record -------------
 
     [Fact]
@@ -561,7 +662,7 @@ public class AssetsDeepP5Tests : IClassFixture<TestApiFactory>
     // ---- permission sweep: pmb:write gates billing prep; approvals need projects:approve
 
     [Fact]
-    public async Task Billing_Prep_Gates_On_Pmb_Write_And_Maker_Role_Is_403()
+    public async Task Billing_Gates_On_Pmb_Write_Approve_Permissions_And_Maker_Role_Is_403()
     {
         var projectId = await SeedActiveProject();
         var workerId = await SeedWorker();
@@ -579,6 +680,10 @@ public class AssetsDeepP5Tests : IClassFixture<TestApiFactory>
                 new { batchKey = $"B-{_run}-{Guid.NewGuid():N}"[..16] }),
             ($"/api/v1/projects/{projectId}/currency-conversions",
                 new { conversionDate = Today, amount = 1m, sourceCurrency = "BDT", targetCurrency = "BDT" }),
+            // fix M-7: approve-class endpoints gate on projects:approve — R-ASSETS2 has none
+            ($"/api/v1/projects/{projectId}/milestones/{Guid.NewGuid():N}/approvals", new { }),
+            ($"/api/v1/projects/{projectId}/milestones/{Guid.NewGuid():N}/evidence/revocations",
+                new { reason = "Maker cannot revoke evidence" }),
         };
         foreach (var (path, body) in attempts)
         {
