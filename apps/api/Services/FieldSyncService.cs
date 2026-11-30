@@ -117,12 +117,13 @@ public sealed class FieldSyncService(
     };
 
     // every processed mutation writes its receipt row — the at-most-once ledger (AC1);
-    // Applied=false rows are the conflicts the sync worklist resolves (AC2)
+    // Applied=false rows are the conflicts the sync worklist resolves (AC2). The PK carries
+    // the tenant/entity scope (M-5): cross-tenant clientMutationId collisions can never 23505
     private void RecordReceipt(SyncMutationRequest mutation, CurrentUser user, bool applied,
         string clientJson, string serverJson) =>
-        repo.AddConflict(new FieldSyncConflict($"fsr-{mutation.ClientMutationId}", ec.TenantId,
-            ec.EntityId, "ledger", mutation.ClientMutationId, mutation.EntityType, mutation.EntityId,
-            clientJson, serverJson, applied, DateTimeOffset.UtcNow));
+        repo.AddConflict(new FieldSyncConflict($"fsr:{ec.TenantId}:{ec.EntityId}:{mutation.ClientMutationId}",
+            ec.TenantId, ec.EntityId, "ledger", mutation.ClientMutationId, mutation.EntityType,
+            mutation.EntityId, clientJson, serverJson, applied, DateTimeOffset.UtcNow));
 
     private static object ProjConflict(SyncMutationRequest mutation, string clientJson, object serverJson) => new
     {

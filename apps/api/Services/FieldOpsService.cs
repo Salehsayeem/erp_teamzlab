@@ -99,7 +99,15 @@ public sealed class FieldOpsService(
             workOrderId, issueId, reservationId = reservation.Id, itemSku = reservation.ItemSku,
             qty = request.Qty, movementRef,
         });
-        repo.Save();
+        try
+        {
+            repo.Save();
+        }
+        catch (DbUpdateConcurrencyException) // F-1: Status/Qty tokens — a concurrent issue won
+        {
+            return (null, "ASSET_STATE_ERROR",
+                $"Reservation {reservation.Id} was consumed by a concurrent issue; this retry wrote nothing.");
+        }
         return (ProjPart(issue), null, null);
     }
 
@@ -129,7 +137,15 @@ public sealed class FieldOpsService(
         repo.AddPartTx(ret);
         audit.Log(user, "return", "wo_part_transaction", ret.Id,
             $"Returned {request.Qty} x {issue.ItemSku} from work order {workOrderId} — movement {movementRef}");
-        repo.Save();
+        try
+        {
+            repo.Save();
+        }
+        catch (DbUpdateConcurrencyException) // F-1: the issue row moved under a concurrent return
+        {
+            return (null, "ASSET_STATE_ERROR",
+                $"Issue {issue.Id} was reconciled by a concurrent return; this retry wrote nothing.");
+        }
         return (ProjPart(ret), null, null);
     }
 
@@ -196,17 +212,17 @@ public sealed class FieldOpsService(
         var err = Guards.Check(request.CostCategory, "CostCategory") ?? Guards.Check(request.ChargeCategory, "ChargeCategory");
         if (err is not null) return (null, "WO_LINE_CATEGORY_REQUIRED",
             $"Approval requires the cost/charge category mapping — {err}");
+        audit.Log(user, "approve", "wo_labor_line", lineId,
+            $"Approved for {line.TechnicianId} — cost {request.CostCategory} / charge {request.ChargeCategory} (source values untouched)");
         try
         {
             repo.SetLaborApproved(line, request.CostCategory, request.ChargeCategory, user.Id, DateTimeOffset.UtcNow);
+            repo.Save(); // inside the try — the Status token fires HERE, at the database
         }
         catch (DbUpdateConcurrencyException) // Status token — double-approval race
         {
             return (null, "ASSET_STATE_ERROR", $"Labor line {lineId} was already approved; the retry wrote nothing.");
         }
-        audit.Log(user, "approve", "wo_labor_line", lineId,
-            $"Approved for {line.TechnicianId} — cost {request.CostCategory} / charge {request.ChargeCategory} (source values untouched)");
-        repo.Save();
         return (ProjLabor(line), null, null);
     }
 
@@ -243,10 +259,17 @@ public sealed class FieldOpsService(
         var err = Guards.Check(request.ChargeCategory, "ChargeCategory");
         if (err is not null) return (null, "WO_LINE_CATEGORY_REQUIRED",
             $"Approval requires the charge category mapping — {err}");
-        repo.SetExpenseApproved(line, request.ChargeCategory, user.Id, DateTimeOffset.UtcNow);
         audit.Log(user, "approve", "wo_expense_line", lineId,
             $"Approved {line.Amount} ({line.Category} → charge {request.ChargeCategory}; submitted values untouched)");
-        repo.Save();
+        try
+        {
+            repo.SetExpenseApproved(line, request.ChargeCategory, user.Id, DateTimeOffset.UtcNow);
+            repo.Save(); // Status token — the double-approval race surfaces here
+        }
+        catch (DbUpdateConcurrencyException)
+        {
+            return (null, "ASSET_STATE_ERROR", $"Expense line {lineId} was already approved; the retry wrote nothing.");
+        }
         return (ProjExpense(line), null, null);
     }
 
@@ -285,9 +308,10 @@ public sealed class FieldOpsService(
         var note = repo.FindNote(noteId);
         if (note is null) return (null, "NOTE_NOT_FOUND", "Case note not found.");
         // AC2: authorized role + audited — the gate rides cases:approve (controller-checked too)
+        var priorVisibility = note.Visibility; // M-4: captured BEFORE the flip, so the audit logs prior → new
         repo.SetNoteVisibility(note, request.Visibility, user.Id, DateTimeOffset.UtcNow);
         audit.Log(user, "visibility-change", "service_case_note", noteId,
-            $"Visibility {note.Visibility} → {request.Visibility} on case {note.CaseId}: {request.Reason}");
+            $"Visibility {priorVisibility} → {request.Visibility} on case {note.CaseId}: {request.Reason}");
         repo.Save();
         return (ProjNote(note), null, null);
     }
@@ -372,6 +396,11 @@ public sealed class FieldOpsService(
         var err = Guards.Check(request.RateRuleId, "RateRuleId")
             ?? (request.Lines.Count == 0 ? "At least one charge line is required." : null);
         if (err is not null) return (null, false, "VALIDATION_ERROR", err);
+        // M-2b: the same source entry twice in ONE payload is a request-shape error, not a
+        // unique-index violation
+        if (request.Lines.GroupBy(l => (l.SourceEntryType, l.SourceEntryId)).Any(g => g.Count() > 1))
+            return (null, false, "VALIDATION_ERROR",
+                "Each source entry may appear at most once in one charge-candidate request.");
         if (backbone.FindWorkOrder(workOrderId) is null)
             return (null, false, "WORK_ORDER_NOT_FOUND", "Work order not found.");
 
@@ -383,10 +412,15 @@ public sealed class FieldOpsService(
             // request WITH its reason instead of suppressing the whole charge set
             var (ok, reason) = ValidateSourceLine(workOrderId, line);
             if (!ok) return (null, false, "SOURCE_ENTRY_INELIGIBLE", reason);
-            // AC3: duplicate processing never duplicates — the first candidate is the row
+            // AC3: duplicate processing never duplicates — the first candidate is the row;
+            // M-3: a replay with drifted values is a conflict, never a silent stale set
             var existing = repo.FindChargeCandidate(workOrderId, line.SourceEntryType, line.SourceEntryId);
             if (existing is not null)
             {
+                if (existing.Classification != line.Classification || existing.Quantity != line.Quantity
+                    || existing.UnitPrice != line.UnitPrice)
+                    return (null, false, "IDEMPOTENCY_CONFLICT",
+                        $"Source entry {line.SourceEntryId} already carries a charge candidate with different classification/quantity/price — a replay must repeat the original values.");
                 rows.Add(existing);
                 continue;
             }
@@ -481,8 +515,8 @@ public sealed class FieldOpsService(
         t.CreatedBy, t.CreatedAt,
     };
 
-    // startAt/endAt serialize with an explicit +00:00 offset (STJ would render the zero
-    // offset as Z) — the submitted interval round-trips byte-stable for field clients
+    // startAt/endAt are stored as UTC instants and serialize with an explicit +00:00 offset
+    // (STJ would render the zero offset as Z) — clients get a byte-stable UTC representation
     private static object ProjLabor(WoLaborLine l) => new
     {
         l.Id, workOrderId = l.WorkOrderId, l.TechnicianId,

@@ -16,7 +16,7 @@ partial class ErpDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261130185112_AddAssetsDeepP7";
+    public override string LastMigrationId => "20261130194046_AddAssetsDeepP7";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -17022,6 +17022,7 @@ partial class ErpDbContextModelSnapshot : ModelSnapshot
                     .HasColumnName("policy_note");
 
                 b.Property<decimal>("Qty")
+                    .IsConcurrencyToken()
                     .HasColumnType("numeric")
                     .HasColumnName("qty");
 
@@ -17034,6 +17035,7 @@ partial class ErpDbContextModelSnapshot : ModelSnapshot
                     .HasColumnName("reserved_until");
 
                 b.Property<int>("Status")
+                    .IsConcurrencyToken()
                     .HasColumnType("integer")
                     .HasColumnName("status");
 

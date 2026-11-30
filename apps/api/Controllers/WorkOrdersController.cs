@@ -134,8 +134,9 @@ public sealed class WorkOrdersController(IWorkOrderService workOrders, IFieldOps
 
     // 038: billing PREPARATION only (Q-A3) — the invoice document stays FINANCE/SALES-owned.
     // Replay RULING: duplicate processing is answered BY THE SERVICE (unique (wo, type, entry)
-    // candidates, 201/200-retry like work orders) — deliberately not Idem.Wrap, whose verbatim
-    // stored replay would mask the service-level dedupe the card demands.
+    // candidates; create 201, identical replay 200 with existing=true) — deliberately not
+    // Idem.Wrap, whose verbatim stored replay would mask the service-level dedupe the card
+    // demands (and unlike work orders, which ARE Idem.Wrap-wrapped for the payload hash).
     [HttpPost("{id}/charge-candidates")]
     public IResult CreateChargeCandidates(string id, CreateChargeCandidatesRequest request)
     {

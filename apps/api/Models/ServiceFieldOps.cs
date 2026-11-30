@@ -25,7 +25,7 @@ public record WoPartTransaction(string Id, string TenantId, string LegalEntityId
     string CreatedBy, DateTimeOffset CreatedAt);
 
 // --- 032: labor + expense capture -------------------------------------------------------------
-// StartAt/EndAt keep their submitted offsets (cross-timezone shifts never silently rebase).
+// StartAt/EndAt are stored as UTC instants (submitted offsets normalize on entry).
 // Status is the EF concurrency token behind approval (the approver never edits source values).
 public record WoLaborLine(string Id, string TenantId, string LegalEntityId, string WorkOrderId,
     string TechnicianId, DateTimeOffset StartAt, DateTimeOffset EndAt, bool ExceptionFlag,

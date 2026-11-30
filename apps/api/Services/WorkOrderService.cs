@@ -58,8 +58,16 @@ public sealed class WorkOrderService(
             && !fieldOps.PartTxsFor(workOrderId).Any(t => t.Kind == WoPartTxKind.Issue && t.Status == WoPartTxStatus.Issued)
             && !zeroWorkDischarged) gaps.Add("parts");
         if (wo.RequiresInspection && string.IsNullOrWhiteSpace(request.InspectionResult)) gaps.Add("inspection");
-        if (wo.RequiresEvidence && string.IsNullOrWhiteSpace(request.EvidenceRef)
-            && fieldOps.EvidenceFor(workOrderId).Count == 0) gaps.Add("evidence");
+        // F-2: free-text evidence never satisfies the acceptance gate — an evidenceRef must
+        // name an existing acceptance-evidence row for this work order (its id or checksum);
+        // a non-matching ref is refused even when other evidence exists
+        var evidenceRows = fieldOps.EvidenceFor(workOrderId);
+        if (wo.RequiresEvidence)
+        {
+            var refOk = string.IsNullOrWhiteSpace(request.EvidenceRef)
+                || evidenceRows.Any(e => e.Id == request.EvidenceRef || e.Checksum == request.EvidenceRef);
+            if (evidenceRows.Count == 0 || !refOk) gaps.Add("evidence");
+        }
         if (gaps.Count > 0)
             return (null, "WO_COMPLETION_BLOCKED",
                 $"Work order {workOrderId} cannot be completed — missing mandatory: {string.Join(", ", gaps)} (029 AC2).");

@@ -3620,6 +3620,7 @@ export const en = {
     ASSET_DUPLICATE_TAG: "An asset with this tag or serial number already exists.",
     APPROVAL_MAKER_CHECKER: "Only another user can approve this asset event (maker-checker).",
     SOURCE_LINE_INELIGIBLE: "That source line is not an approved, eligible capitalization source (hold it out with a reason instead).",
+    SOURCE_ENTRY_INELIGIBLE: "That source entry is not an approved labor line or issued part on this work order — charge candidates derive from approved entries only.",
     SOURCE_LINE_NOT_FOUND: "The capitalization source line was not found.",
     COUNT_CAMPAIGN_NOT_FOUND: "The count campaign was not found.",
     TIMELINE_LINK_NOT_FOUND: "The maintenance timeline link was not found.",

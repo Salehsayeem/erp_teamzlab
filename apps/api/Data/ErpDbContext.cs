@@ -2915,6 +2915,11 @@ public class ErpDbContext(DbContextOptions<ErpDbContext> options) : DbContext(op
             e.HasIndex(x => new { x.TenantId, x.LegalEntityId });
             e.HasIndex(x => new { x.TenantId, x.LegalEntityId, x.WorkOrderId });
             e.HasIndex(x => new { x.TenantId, x.LegalEntityId, x.LocationId, x.ItemSku, x.Kind, x.Status }); // open-reservation availability scans (031 AC1)
+            // F-1: Status + Qty tokens serialize the issue/return pair — a second racer's
+            // UPDATE matches 0 rows and 409s instead of double-consuming the reservation
+            // (Qty covers the partial-issue path where Status stays Reserved)
+            e.Property(x => x.Status).IsConcurrencyToken();
+            e.Property(x => x.Qty).IsConcurrencyToken();
         });
 
         mb.Entity<WoLaborLine>(e =>
