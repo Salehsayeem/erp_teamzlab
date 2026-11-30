@@ -507,7 +507,7 @@ expect_status 201 "POST /service-taxonomy-codes (033)"
 STC=$(printf '%s' "$BODY" | jget 'j.data.id')
 req POST "/api/v1/service-taxonomy-codes/$STC/retirements" "$ASSETS" '{}'
 expect_status 200 "POST /service-taxonomy-codes/{id}/retirements"
-req POST "/api/v1/service-cases/$P6CASE/resolutions" "$ASSETS" "{\"resolutionCode\":\"SMOKE-RES-$RUN\"}"
+req POST "/api/v1/service-cases/$P6CASE/resolution" "$ASSETS" "{\"resolutionCode\":\"SMOKE-RES-$RUN\"}"
 expect_status 400 "new resolution with a retired KNOWN code is rejected (033 AC2)"
 expect_json 'j.error.code' "TAXONOMY_CODE_INVALID" "inactive codes are historical-only"
 
