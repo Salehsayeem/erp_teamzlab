@@ -81,6 +81,11 @@ No new permissions needed — P3 rides the landed `assets:read`/`assets:write`/`
 4. **059 ledger side scans ALL posted journals of the entity** (control-account balances), not a
    period-filtered slice — the pilot has no per-period journal partition; the period drives the
    provisional/final gate and the label only. Drill-down rows carry journal refs for investigation.
+   The scan is also ENTITY-level, not book-level (fix-round I1, controller ruling): journals carry no
+   book dimension, and tax-book depreciation/impairment journals post to the same 1500 for BOTH bases
+   (042 AC2 isolates only the register columns), so a tax run would blur a corporate recon. Valid
+   exactly while no tax-book depreciation has run; book-level recon defers to a follow-up increment
+   that adds a journal book dimension — a FINANCE-owned schema change out of ASSETS' hands (§5).
 5. **Insurance notice window** is a per-call `noticeWindowDays` query param (default 30), not a stored
    tenant setting ("configured notice windows" as data is a future phase if wanted).
 6. **Custodian** = the accountable actor (`ActorId`) of the last transfer ≤ date — the landed model has no
@@ -89,3 +94,35 @@ No new permissions needed — P3 rides the landed `assets:read`/`assets:write`/`
    idempotency transaction is aborted after 23505 — the follow-up query pattern would 500).
 8. Smoke block not executed against a live server this slice (no API host run here) — the block is
    `bash -n` clean and mirrors the green test paths; it runs in the dev-sayeem regression gate.
+
+## Addendum — fix round 1 (coordinator review)
+
+**C1 (land-blocking, fixed).** The 059 variance identity had the 1500 term sign-wrong: depreciation and
+impairment journals CREDIT the contra account (AssetService), so summing the ledger side Dr−Cr produced a
+negative accumulated magnitude and `(regCost − regAccum) − (ledgerCost − ledgerAccum)` double-counted the
+NBV gap (asset 10000 + one 166.67 run → variance −333.34 on a reconciled ledger; sign-off permanently
+blocked and the immutable snapshot carried wrong ledgerAccumulated). All original fixtures ran on accum=0,
+which is why 8/8 passed with the identity broken. Fix: the ledger 1500 sum flips to Cr−Dr (credit-normal
+contra magnitude — the smaller clear change; 1600 stays Dr−Cr). New order-independent pin
+`Recon_Variance_With_Depreciated_Register_Stays_Zero` runs a real depreciation cycle between two recons
+and asserts registerAccumulated and ledgerAccumulated move by the SAME POSITIVE amount with the variance
+untouched (deltas, so pre-existing drift from other tests cancels — class test order is not guaranteed).
+Witnessed RED first: `Expected: 166.67 / Actual: -166.67` (commit `661e615`), then the fix commit.
+
+**I1 (book dimension — RULING, no code).** 059 AC1 is recorded as **PARTIAL**: the reconciliation is
+ENTITY-level (register rows vs all posted journals of the legal entity), which is valid exactly while no
+tax-book depreciation has run — a tax run's journal would enter the same control accounts and blur the
+book separation (042 AC2 holds the register columns apart, but the journals carry no book dimension).
+Book-level recon defers to a follow-up increment that adds a journal book dimension — a FINANCE-owned
+schema change, out of ASSETS' hands per the §5 partition; this slice attempts no schema work. See the
+extended concern #4 above.
+
+**Recorded spec gaps (out of brief scope — controller's ledger, no in-slice attempt):**
+- **057 edge — lease-import conflict quarantine**: no quarantine/reconciliation surface exists for a
+  conflicting lease source payload; the brief's 057 line omits the flow. Recorded for a later increment.
+- **053 AC1 — book-level event-type disable**: "event types disabled for the selected book" is
+  unimplementable as specified — the landed `AssetBook` model carries no book-level event-type config,
+  and creating one is new config outside this slice's file partition. Recorded, not attempted.
+
+**Fix-round gates:** filtered P3 class 9/9 → FULL sequential 459/459 → guard OK (407 codes) →
+`has-pending-model-changes` clean (pure arithmetic + test, no model change).

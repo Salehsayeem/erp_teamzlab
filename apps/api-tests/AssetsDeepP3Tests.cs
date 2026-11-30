@@ -592,12 +592,22 @@ public class AssetsDeepP3Tests : IClassFixture<TestApiFactory>
 
     // C1 fix-round pin (059 AC1): a depreciation run CREDITS 1500 (contra asset), so the ledger
     // accumulated term of the variance identity is a credit-normal balance. Every earlier recon
-    // fixture ran on accum=0, which is exactly why the wrong-sign identity passed 8/8 — this test
-    // runs a real depreciation cycle first and pins variance == 0 on a reconciled ledger.
+    // fixture ran on accum=0, which is exactly why the wrong-sign identity passed 8/8. The pin
+    // is DELTA-based (order-independent): a depreciation run must move registerAccumulated and
+    // ledgerAccumulated by the SAME POSITIVE amount and leave the variance untouched.
     [Fact]
     public async Task Recon_Variance_With_Depreciated_Register_Stays_Zero()
     {
         var asset = await SeedActiveAsset($"RECD-{_run}", 10000m);
+        var periodId = await PeriodContaining(DateOnly.FromDateTime(DateTime.UtcNow));
+
+        var beforeRes = await PostAsync("/api/v1/asset-register-reconciliations",
+            new { periodId, bookCode = "CORPORATE" }, Writer, $"ARRD-{_run}-0");
+        Assert.Equal(HttpStatusCode.Created, beforeRes.StatusCode);
+        var before = (await Json(beforeRes)).GetProperty("data").GetProperty("reconciliation");
+        var regAccum0 = before.GetProperty("registerAccumulated").GetDecimal();
+        var ledAccum0 = before.GetProperty("ledgerAccumulated").GetDecimal();
+        var variance0 = before.GetProperty("variance").GetDecimal();
 
         var run = await PostAsync("/api/v1/assets/depreciation-runs",
             new { periodId = $"DR-{_run}", book = "CORPORATE" }, Checker, $"DR-{_run}");
@@ -605,17 +615,17 @@ public class AssetsDeepP3Tests : IClassFixture<TestApiFactory>
         var amount = (await Json(run)).GetProperty("data").GetProperty("totalAmount").GetDecimal();
         Assert.True(amount > 0m); // Dr 6400 expense / Cr 1500 accumulated across the register
 
-        var periodId = await PeriodContaining(DateOnly.FromDateTime(DateTime.UtcNow));
-        var recon = await PostAsync("/api/v1/asset-register-reconciliations",
-            new { periodId, bookCode = "CORPORATE" }, Writer, $"ARRD-{_run}");
-        Assert.Equal(HttpStatusCode.Created, recon.StatusCode);
-        var r = (await Json(recon)).GetProperty("data").GetProperty("reconciliation");
+        var afterRes = await PostAsync("/api/v1/asset-register-reconciliations",
+            new { periodId, bookCode = "CORPORATE" }, Writer, $"ARRD-{_run}-1");
+        Assert.Equal(HttpStatusCode.Created, afterRes.StatusCode);
+        var after = (await Json(afterRes)).GetProperty("data").GetProperty("reconciliation");
 
-        // the ledger's 1500 balance is the CONTRA magnitude (credit-normal), equal to the
-        // register's accumulated depreciation — never a negative that double-counts the NBV gap
-        Assert.Equal(r.GetProperty("registerAccumulated").GetDecimal(),
-            r.GetProperty("ledgerAccumulated").GetDecimal());
-        Assert.Equal(0m, r.GetProperty("variance").GetDecimal()); // reconciled ledger → sign-off stays possible
+        // both sides move by +amount (the ledger's 1500 balance is the CONTRA magnitude —
+        // credit-normal, never a negative that double-counts the NBV gap), and the variance
+        // identity is untouched by the run (any pre-existing drift delta cancels)
+        Assert.Equal(regAccum0 + amount, after.GetProperty("registerAccumulated").GetDecimal());
+        Assert.Equal(ledAccum0 + amount, after.GetProperty("ledgerAccumulated").GetDecimal());
+        Assert.Equal(variance0, after.GetProperty("variance").GetDecimal());
     }
 
     private async Task<int> JournalCount()

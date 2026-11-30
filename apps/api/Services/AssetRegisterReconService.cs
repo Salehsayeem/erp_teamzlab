@@ -36,14 +36,19 @@ public sealed class AssetRegisterReconService(
         var registerCost = registerRows.Sum(a => a.Cost);
         var registerAccum = registerRows.Sum(a => a.AccumulatedDepreciation);
 
-        // ledger side: control-account balances over POSTED journals (Dr−Cr per account)
+        // ledger side: control-account balances over POSTED journals. 1600 is debit-normal
+        // (Dr−Cr); 1500 accumulated depreciation is CREDIT-normal — the landed depreciation and
+        // impairment journals credit it (AssetService), so its balance is summed Cr−Dr to come
+        // out as the positive contra magnitude the register side carries (C1 fix round 1).
         var journalRows = deep.PostedJournals()
             .Select(j => (Journal: j,
                 Cost: j.Lines.Where(l => l.AccountCode == CostAccount).Sum(l => l.Debit - l.Credit),
-                Accum: j.Lines.Where(l => l.AccountCode == AccumAccount).Sum(l => l.Debit - l.Credit)))
+                Accum: j.Lines.Where(l => l.AccountCode == AccumAccount).Sum(l => l.Credit - l.Debit)))
             .ToList();
         var ledgerCost = journalRows.Sum(r => r.Cost);
         var ledgerAccum = journalRows.Sum(r => r.Accum);
+        // NBV identity: (cost − contra-accum) register vs (1600 debit balance − 1500 contra
+        // magnitude) ledger; both accum terms are positive credit-normal magnitudes (C1 fix)
         var variance = (registerCost - registerAccum) - (ledgerCost - ledgerAccum);
 
         // 059 AC2: unposted / rejected / out-of-balance identified separately
@@ -56,6 +61,7 @@ public sealed class AssetRegisterReconService(
         {
             assets = registerRows.Select(a => new { assetId = a.Id, a.Cost, a.AccumulatedDepreciation }).ToList(),
             journals = journalRows.Where(r => r.Cost != 0m || r.Accum != 0m)
+                // deltas carry the account's own normal-balance sign: 1600 Dr−Cr, 1500 Cr−Dr (contra)
                 .Select(r => new { journalId = r.Journal.Id, memo = r.Journal.Memo, cost1600Delta = r.Cost, accum1500Delta = r.Accum }).ToList(),
         };
         var recon = new AssetRegisterReconciliation(numbers.Next("arr"), ec.TenantId, ec.EntityId,
