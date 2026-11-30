@@ -3668,6 +3668,10 @@ export const en = {
     MILESTONE_STATE_ERROR: "That milestone state change is not allowed.",
     RATE_AMBIGUOUS: "Multiple rate cards cover this service date with differing rates — configure explicit precedence first.",
     RATE_MISSING: "No effective rate card covers this role and service date; billing is blocked rather than priced by assumption.",
+    // fix round 1 (M-1/M-4)
+    BATCH_FILTER_CONFLICT: "This batch key was already used with a different contract version or period — replays must repeat the original filters.",
+    REVREC_BATCH_CONFLICT: "The batch key collided with a concurrent export whose filters do not match this request.",
+    TM_RUN_SOURCE_CONFLICT: "A concurrent billing run charged the same source lines — the run conflicts with the persisted charge set rather than double-charge.",
     // people (HR & payroll)
     PERSON_DUPLICATE: "A person record with these details already exists.",
     WORKER_NOT_FOUND: "The worker was not found.",

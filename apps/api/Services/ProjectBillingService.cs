@@ -56,6 +56,10 @@ public sealed class ProjectBillingService(ErpDbContext db, EntityContext ec, INu
 
     private static decimal Round2(decimal value) => decimal.Round(value, 2, MidpointRounding.ToEven);
 
+    // fix F-2 — the percentage-total advisory-lock key (per tenant/entity/project/version)
+    private string PctLockKey(string projectId, string contractVersion) =>
+        $"p5pct:{ec.TenantId}:{ec.EntityId}:{projectId}:{contractVersion}";
+
     // a priced candidate of the billing run before the cap is applied
     private sealed record Candidate(string SourceType, string SourceId, DateOnly ServiceDate,
         string? RateCardId, decimal? Rate, decimal Quantity, decimal Amount);
@@ -83,7 +87,15 @@ public sealed class ProjectBillingService(ErpDbContext db, EntityContext ec, INu
         if (ClosedGate(project) is { } gate)
             return (null, gate, "A closed project rejects new billing preparation.");
 
-        // 015 AC3: contract percentage totals are validated against the agreement rule (≤ 100)
+        // 015 AC3: contract percentage totals are validated against the agreement rule (≤ 100).
+        // fix F-2: pg_advisory_xact_lock serializes the committed-percentage read + insert per
+        // contract version (the FINANCE carryovers precedent) — join Idem.Wrap's transaction
+        // when it opened one, own one otherwise, so the xact-scoped lock lives until THIS
+        // request commits and two concurrent creates cannot both read the same committed total.
+        var ownsTx = db.Database.CurrentTransaction is null;
+        using var tx = ownsTx ? db.Database.BeginTransaction() : null;
+        db.Database.ExecuteSql($"SELECT pg_advisory_xact_lock(hashtext({PctLockKey(projectId, request.ContractVersion)})::bigint)");
+
         if (request.Percentage is { } pct)
         {
             var committed = Milestones.Where(m => m.ProjectId == projectId
@@ -105,6 +117,7 @@ public sealed class ProjectBillingService(ErpDbContext db, EntityContext ec, INu
             (request.Amount is { } a ? $"{a:0.00} {project.Currency}" : $"{request.Percentage:0.##}%") +
             $", due {milestone.DueRule} — invoice-eligibility pending evidence + approval.");
         db.SaveChanges();
+        tx?.Commit();
         return (MilestoneView(milestone, []), null, null);
     }
 
@@ -128,7 +141,17 @@ public sealed class ProjectBillingService(ErpDbContext db, EntityContext ec, INu
         audit.Log(user, "record-evidence", "project_milestone", milestone.Id,
             $"Acceptance evidence '{request.EvidenceType}' ({request.EvidenceRef}) dated " +
             $"{request.EvidencedAt:yyyy-MM-dd} recorded — approval still required for eligibility.");
-        db.SaveChanges();
+        try
+        {
+            db.SaveChanges();
+        }
+        catch (DbUpdateConcurrencyException)
+        {
+            // fix M-2: an approval/revocation moved the status token concurrently
+            db.ChangeTracker.Clear();
+            return (null, "MILESTONE_STATE_ERROR",
+                "The milestone moved concurrently; the retry carried a stale snapshot and wrote nothing.");
+        }
         return (MilestoneView(milestone,
             BillingRequests.Where(r => r.MilestoneId == milestone.Id).ToList()), null, null);
     }
@@ -154,7 +177,17 @@ public sealed class ProjectBillingService(ErpDbContext db, EntityContext ec, INu
         audit.Log(approver, "revoke-evidence", "project_milestone", milestone.Id,
             $"Acceptance evidence revoked by {approver.Email} ('{request.Reason}') — released billing " +
             "requests retained for the correction workflow.");
-        db.SaveChanges();
+        try
+        {
+            db.SaveChanges();
+        }
+        catch (DbUpdateConcurrencyException)
+        {
+            // fix M-2: an approval/revocation moved the status token concurrently
+            db.ChangeTracker.Clear();
+            return (null, "MILESTONE_STATE_ERROR",
+                "The milestone moved concurrently; the retry carried a stale snapshot and wrote nothing.");
+        }
         return (MilestoneView(milestone,
             BillingRequests.Where(r => r.MilestoneId == milestone.Id).ToList()), null, null);
     }
@@ -317,8 +350,7 @@ public sealed class ProjectBillingService(ErpDbContext db, EntityContext ec, INu
 
         var cards = RateCards.Where(c => c.ProjectId == projectId
                 && c.ContractVersion == request.ContractVersion).ToList();
-        var charged = ChargeLines.Where(l => l.ProjectId == projectId)
-            .Select(l => $"{l.SourceType}|{l.SourceId}").ToHashSet();
+        var charged = ChargedSources(projectId);
 
         // ---- select candidates: billable time + billable expenses in the window -----------
         var timeCandidates = TimeEntries.Where(e => e.ProjectId == projectId
@@ -360,18 +392,102 @@ public sealed class ProjectBillingService(ErpDbContext db, EntityContext ec, INu
                 1m, expense.FunctionalAmount));
         }
 
-        // ---- apply the cap over the contract period, reporting the balance (016 AC2) -------
+        // ---- fix F-1: the cap is a CONTRACT-period budget — prior runs' charge lines for the
+        // same (project, contract version) count against it before this run starts
+        var versionRunIds = Runs.Where(r => r.ProjectId == projectId
+                && r.ContractVersion == request.ContractVersion).Select(r => r.Id).ToList();
+        var priorConsumed = ChargeLines.Where(l => l.ProjectId == projectId
+                && versionRunIds.Contains(l.RunId)).Sum(l => (decimal?)l.Amount) ?? 0m;
+
+        var attempt = 0;
+        while (true)
+        {
+            var (included, capExclusions, applied) = ApplyCap(candidates, request.CapAmount, priorConsumed);
+            var exclusions = excluded.Concat(capExclusions).ToList();
+
+            var run = new TmBillingRun(numbers.Next("tbr"), ec.TenantId, ec.EntityId, projectId,
+                request.ContractVersion, request.PeriodStart, request.PeriodEnd, request.CapAmount,
+                Round2(applied),
+                request.CapAmount is { } capValue ? Round2(capValue - priorConsumed - applied) : null,
+                user.Id, DateTimeOffset.UtcNow);
+            foreach (var candidate in included)
+            {
+                db.Add(new TmChargeLine(numbers.Next("tcl"), ec.TenantId, ec.EntityId, projectId, run.Id,
+                    Enum.Parse<ChargeSourceType>(candidate.SourceType), candidate.SourceId,
+                    candidate.ServiceDate, candidate.RateCardId, candidate.Rate,
+                    candidate.Quantity, candidate.Amount, project.Currency,
+                    user.Id, DateTimeOffset.UtcNow));
+            }
+            db.Add(run);
+            audit.Log(user, "create", "tm_billing_run", run.Id,
+                $"T&M billing run for contract {request.ContractVersion} " +
+                $"{request.PeriodStart:yyyy-MM-dd}..{request.PeriodEnd:yyyy-MM-dd}: " +
+                $"{included.Count} charge line(s), {Round2(applied):0.00} {project.Currency}" +
+                (request.CapAmount is { } c
+                    ? $" against contract cap {c:0.00} with {Round2(priorConsumed):0.00} already consumed " +
+                      $"(balance {Round2(c - priorConsumed - applied):0.00})"
+                    : "") +
+                $", {exclusions.Count} excluded source(s).");
+            try
+            {
+                db.SaveChanges(); // run + all charge lines in ONE transaction
+            }
+            catch (DbUpdateException ex) when (attempt++ == 0
+                && ex.InnerException is PostgresException { SqlState: PostgresErrorCodes.UniqueViolation })
+            {
+                // fix M-1: a concurrent run charged a source line first — re-read the charged
+                // set (and the contract consumption), drop the newly-charged candidates as
+                // ALREADY_CHARGED, rebuild, retry once
+                db.ChangeTracker.Clear();
+                charged = ChargedSources(projectId);
+                var dropped = candidates.Where(c2 => charged.Contains($"{c2.SourceType}|{c2.SourceId}")).ToList();
+                candidates = candidates.Where(c2 => !charged.Contains($"{c2.SourceType}|{c2.SourceId}")).ToList();
+                foreach (var d in dropped)
+                    excluded.Add(new { sourceType = d.SourceType, sourceId = d.SourceId,
+                        reason = "ALREADY_CHARGED" });
+                versionRunIds = Runs.Where(r => r.ProjectId == projectId
+                        && r.ContractVersion == request.ContractVersion).Select(r => r.Id).ToList();
+                priorConsumed = ChargeLines.Where(l => l.ProjectId == projectId
+                        && versionRunIds.Contains(l.RunId)).Sum(l => (decimal?)l.Amount) ?? 0m;
+                continue;
+            }
+            catch (DbUpdateException ex) when (ex.InnerException is PostgresException
+                { SqlState: PostgresErrorCodes.UniqueViolation })
+            {
+                // fix M-1: still colliding on the retry — conflict honestly, never double-charge
+                db.ChangeTracker.Clear();
+                return (null, "TM_RUN_SOURCE_CONFLICT",
+                    "The source lines collided with the persisted charge set on the retry — the run conflicts rather than double-charges.");
+            }
+
+            var lines = ChargeLines.Where(l => l.RunId == run.Id).ToList();
+            return (RunView(run, lines, exclusions), null, null);
+        }
+    }
+
+    // a source time/expense row is chargeable at most once across runs (fix M-1 re-reads this)
+    private HashSet<string> ChargedSources(string projectId) =>
+        ChargeLines.Where(l => l.ProjectId == projectId)
+            .Select(l => $"{l.SourceType}|{l.SourceId}").ToHashSet();
+
+    // fix F-1 — cap application over the CONTRACT period: priorConsumed = Σ charge lines of
+    // prior runs on the same (project, contract version); within-run, candidates apply in
+    // date order with a 0.01h partial floor for time lines (expenses exclude whole)
+    private static (List<Candidate> included, List<object> capExclusions, decimal applied) ApplyCap(
+        List<Candidate> candidates, decimal? cap, decimal priorConsumed)
+    {
         var included = new List<Candidate>();
+        var capExclusions = new List<object>();
         decimal applied = 0m;
         foreach (var candidate in candidates)
         {
-            if (request.CapAmount is not { } cap)
+            if (cap is not { } limit)
             {
                 applied += candidate.Amount;
                 included.Add(candidate);
                 continue;
             }
-            var remaining = cap - applied;
+            var remaining = limit - priorConsumed - applied;
             if (candidate.Amount <= remaining)
             {
                 applied += candidate.Amount;
@@ -386,33 +502,10 @@ public sealed class ProjectBillingService(ErpDbContext db, EntityContext ec, INu
                 applied += partialAmount;
                 included.Add(candidate with { Quantity = partial, Amount = partialAmount });
             }
-            excluded.Add(new { sourceType = candidate.SourceType, sourceId = candidate.SourceId,
+            capExclusions.Add(new { sourceType = candidate.SourceType, sourceId = candidate.SourceId,
                 reason = "CAP_EXHAUSTED" });
         }
-
-        var run = new TmBillingRun(numbers.Next("tbr"), ec.TenantId, ec.EntityId, projectId,
-            request.ContractVersion, request.PeriodStart, request.PeriodEnd, request.CapAmount,
-            Round2(applied), request.CapAmount is { } capValue ? Round2(capValue - applied) : null,
-            user.Id, DateTimeOffset.UtcNow);
-        foreach (var candidate in included)
-        {
-            db.Add(new TmChargeLine(numbers.Next("tcl"), ec.TenantId, ec.EntityId, projectId, run.Id,
-                Enum.Parse<ChargeSourceType>(candidate.SourceType), candidate.SourceId,
-                candidate.ServiceDate, candidate.RateCardId, candidate.Rate,
-                candidate.Quantity, candidate.Amount, project.Currency,
-                user.Id, DateTimeOffset.UtcNow));
-        }
-        db.Add(run);
-        audit.Log(user, "create", "tm_billing_run", run.Id,
-            $"T&M billing run for contract {request.ContractVersion} " +
-            $"{request.PeriodStart:yyyy-MM-dd}..{request.PeriodEnd:yyyy-MM-dd}: " +
-            $"{included.Count} charge line(s), {Round2(applied):0.00} {project.Currency}" +
-            (request.CapAmount is { } c ? $" against cap {c:0.00} (balance {Round2(c - applied):0.00})" : "") +
-            $", {excluded.Count} excluded source(s).");
-        db.SaveChanges(); // run + all charge lines in ONE transaction
-
-        var lines = ChargeLines.Where(l => l.RunId == run.Id).ToList();
-        return (RunView(run, lines, excluded), null, null);
+        return (included, capExclusions, applied);
     }
 
     private static object RunView(TmBillingRun r, List<TmChargeLine> lines, List<object> excluded) => new
@@ -443,10 +536,17 @@ public sealed class ProjectBillingService(ErpDbContext db, EntityContext ec, INu
         var (project, code, message) = FindProject(projectId);
         if (project is null) return (null, code!, message!, false);
 
-        // 017 AC2: the batch key is the replay handle — the stored row returns the SAME ids
+        // 017 AC2: the batch key is the replay handle — the stored row returns the SAME ids,
+        // but a replay with DIFFERING filters conflicts instead of silently returning the
+        // stored batch (fix M-4; the stored columns are the persisted filter fingerprint)
         if (Batches.FirstOrDefault(b => b.ProjectId == projectId && b.BatchKey == request.BatchKey)
                 is { } stored)
+        {
+            if (!SameFilter(stored, request))
+                return (null, "BATCH_FILTER_CONFLICT",
+                    "This batch key was already used with a different contract version or period — replays must repeat the original filters.", false);
             return (BatchView(stored), null, null, true);
+        }
 
         var batchId = numbers.Next("rrb");
         var runVersions = Runs.Where(r => r.ProjectId == projectId).ToDictionary(r => r.Id, r => r.ContractVersion);
@@ -455,8 +555,13 @@ public sealed class ProjectBillingService(ErpDbContext db, EntityContext ec, INu
             .OrderBy(m => m.CreatedAt).ToList();
         var versionRunIds = request.ContractVersion is null ? null : runVersions
             .Where(kv => kv.Value == request.ContractVersion).Select(kv => kv.Key).ToList();
+        // fix M-3: a supplied period also filters the charge-line events by service date
+        // (milestone events keep their own date semantics — contract-version-scoped, dated
+        // at approval, never period-filtered)
         var chargeLines = ChargeLines.Where(l => l.ProjectId == projectId
-                && (versionRunIds == null || versionRunIds.Contains(l.RunId)))
+                && (versionRunIds == null || versionRunIds.Contains(l.RunId))
+                && (request.PeriodStart == null || l.ServiceDate >= request.PeriodStart)
+                && (request.PeriodEnd == null || l.ServiceDate <= request.PeriodEnd))
             .OrderBy(l => l.ServiceDate).ToList();
 
         var events = new List<Dictionary<string, object?>>();
@@ -542,9 +647,32 @@ public sealed class ProjectBillingService(ErpDbContext db, EntityContext ec, INu
         audit.Log(user, "create", "revrec_batch", batch.Id,
             $"Revrec export batch '{request.BatchKey}' with {events.Count} acknowledged event(s), " +
             $"{excluded.Count} reason-coded exclusion(s) — interface payload only, no journal (017).");
-        db.SaveChanges();
+        try
+        {
+            db.SaveChanges();
+        }
+        catch (DbUpdateException ex) when (ex.InnerException is PostgresException
+            { SqlState: PostgresErrorCodes.UniqueViolation })
+        {
+            // fix M-1: a concurrent request inserted the same batchKey first — replay
+            // semantics: return the winner's stored batch (its filters must match this
+            // request, else the collision is honest)
+            db.ChangeTracker.Clear();
+            var winner = Batches.FirstOrDefault(b => b.ProjectId == projectId
+                && b.BatchKey == request.BatchKey);
+            if (winner is null || !SameFilter(winner, request))
+                return (null, "REVREC_BATCH_CONFLICT",
+                    "The batch key collided with a concurrent export whose filters do not match this request.", false);
+            return (BatchView(winner), null, null, true);
+        }
         return (BatchView(batch), null, null, false);
     }
+
+    // fix M-4 — the persisted filter columns are the replay fingerprint
+    private static bool SameFilter(RevrecBatch stored, CreateRevrecExportRequest request) =>
+        stored.ContractVersion == request.ContractVersion
+        && stored.PeriodStart == request.PeriodStart
+        && stored.PeriodEnd == request.PeriodEnd;
 
     // the acknowledged event id is minted once, rides the stored batch, and replays unchanged
     private static Dictionary<string, object?> Event(string batchId, int index, string eventType,
@@ -606,16 +734,18 @@ public sealed class ProjectBillingService(ErpDbContext db, EntityContext ec, INu
         CurrentUser user, string projectId, DateOnly date, decimal amount, string source, string target,
         ConversionReason reason, string? revaluationOfId)
     {
-        if (source == target)
-            return (new ProjectCurrencyConversion(numbers.Next("pcc"), ec.TenantId, ec.EntityId, projectId,
-                date, amount, source, Round2(amount), target, null, null, reason, revaluationOfId,
-                user.Id, DateTimeOffset.UtcNow), null, null);
+        // fix M-5: BOTH codes validate against the currency master regardless of the
+        // same/different branch — an unknown code is a request error even at 1:1
         if (!db.Currencies.Any(c => c.Code == source && c.Active
                 && c.TenantId == ec.TenantId && c.LegalEntityId == ec.EntityId)
             || !db.Currencies.Any(c => c.Code == target && c.Active
                 && c.TenantId == ec.TenantId && c.LegalEntityId == ec.EntityId))
             return (null, "VALIDATION_ERROR",
                 $"Currencies {source}/{target} must exist and be active in the currency master.");
+        if (source == target)
+            return (new ProjectCurrencyConversion(numbers.Next("pcc"), ec.TenantId, ec.EntityId, projectId,
+                date, amount, source, Round2(amount), target, null, null, reason, revaluationOfId,
+                user.Id, DateTimeOffset.UtcNow), null, null);
 
         var (rate, fxCode, fxMessage) = fx.Resolve(source, target, date, FxRateType.Spot);
         if (rate is null) return (null, fxCode!, fxMessage!);
