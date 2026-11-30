@@ -230,3 +230,16 @@ checksum and complete with `evidenceRef` = that checksum or row id).
   break documented above (coordinated amendment pending; untouched by instruction).
 - ApiRead/SwaggerDocs/Persistence → **15/15**; `check-error-codes.mjs` → **OK 434**;
   `has-pending-model-changes` → **clean**.
+
+## F-2 follow-through — P6 pinned-test amendment landed HERE (controller option c)
+
+`AssetsDeepP6Tests.WorkOrder_ConversionRetry_CompletionGated_SummaryPropagates` now
+captures the signature via `POST /api/v1/work-orders/{id}/acceptance-evidence`
+(method Signature, signer, SHA-256 checksum) BEFORE completing, and completes with
+`evidenceRef` = the created evidence row's id. Every other pinned assertion is untouched
+(conversion retry → existing=true, gate naming both gaps, maker 403, case summary
+propagation, second work order). The P6 branch itself stays untouched — the
+acceptance-evidence endpoint only exists on this branch, so the amendment rides it and
+the union merge carries both halves together.
+Evidence: AssetsDeepP6 **10/10**, AssetsDeepP7 + ApiRead/SwaggerDocs/Persistence
+**25/25** on the amended branch.
