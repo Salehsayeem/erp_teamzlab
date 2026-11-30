@@ -76,6 +76,12 @@ public sealed class AssetService(
         if (asset!.Status is not (AssetStatus.Draft or AssetStatus.Cip))
             return (null, "ASSET_STATE_ERROR", $"Only draft/CIP assets can be capitalized (current: {asset.Status}).");
 
+        // I-1 fix round 1: both approval paths below post Dr 1600 / Cr 1610 at today — the single
+        // guard here covers the landed capitalization AND the P2 settlement fan-out (the
+        // RunDepreciation idiom), so a sealed period can never swallow the posting (063).
+        var (periodCode, periodMessage) = FinanceGuards.EnsurePeriodOpen(db, ec, DateOnly.FromDateTime(DateTimeOffset.UtcNow.UtcDateTime));
+        if (periodCode is not null) return (null, periodCode, periodMessage);
+
         // 044 ext: a settlement proposal with ALLOCATIONS splits the CIP amount across the
         // resulting assets (sum exact — re-guarded here against a stale snapshot); without
         // allocations the landed single-asset path below is byte-identical to P1
