@@ -3613,6 +3613,7 @@ export const en = {
     LOCATION_EXISTS: "A location with this code already exists in the warehouse.",
     COUNT_NOT_FOUND: "The stock count was not found.",
     COUNT_CLOSE_ERROR: "Only an open count can be closed.",
+    COUNT_ALREADY_CLOSED: "The stock count was already closed.",
     // assets & projects
     ASSET_NOT_FOUND: "The asset was not found.",
     ASSET_EVENT_NOT_FOUND: "The asset event was not found.",

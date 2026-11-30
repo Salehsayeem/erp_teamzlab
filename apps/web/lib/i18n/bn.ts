@@ -3616,6 +3616,7 @@ export const bn: Dict = {
     LOCATION_EXISTS: "এই গুদামে এই কোডের লোকেশন আগে থেকেই আছে।",
     COUNT_NOT_FOUND: "স্টক গণনা পাওয়া যায়নি।",
     COUNT_CLOSE_ERROR: "শুধু খোলা গণনা বন্ধ করা যায়।",
+    COUNT_ALREADY_CLOSED: "স্টক গণনা ইতিমধ্যে বন্ধ হয়ে গেছে।",
     // assets & projects
     ASSET_NOT_FOUND: "সম্পদ পাওয়া যায়নি।",
     ASSET_EVENT_NOT_FOUND: "সম্পদের ইভেন্ট পাওয়া যায়নি।",
