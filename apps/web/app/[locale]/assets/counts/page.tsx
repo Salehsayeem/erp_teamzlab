@@ -223,7 +223,7 @@ export default function AssetCountsPage() {
                     { key: "id", label: a.columns.id, mono: true, render: (s) => s.id },
                     { key: "assetId", label: a.scanAsset, mono: true, render: (s) => s.assetId },
                     { key: "countedLocationId", label: a.scanLocation, mono: true, render: (s) => s.countedLocationId ?? "—" },
-                    { key: "at", label: a.columns.snapshot, render: (s) => <span className="t-caption">{fmtDate(s.at, locale)}</span> },
+                    { key: "at", label: a.scanAt, render: (s) => <span className="t-caption">{fmtDate(s.at, locale)}</span> },
                   ]}
                 />
               )}

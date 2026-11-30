@@ -4676,6 +4676,7 @@ export const en = {
         status: "Status",
         open: "Detail",
       },
+      scanAt: "Scanned at",
       status: { Open: "Open", Proposed: "Proposed", Approved: "Approved" },
       detailTitle: "Campaign detail",
       scansTitle: "Scan sheet",

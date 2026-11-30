@@ -4680,6 +4680,7 @@ export const bn: Dict = {
         status: "অবস্থা",
         open: "বিস্তারিত",
       },
+      scanAt: "স্ক্যানের সময়",
       status: { Open: "খোলা", Proposed: "প্রস্তাবিত", Approved: "অনুমোদিত" },
       detailTitle: "ক্যাম্পেইনের বিস্তারিত",
       scansTitle: "স্ক্যান শিট",
