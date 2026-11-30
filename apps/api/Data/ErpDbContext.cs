@@ -161,6 +161,13 @@ public class ErpDbContext(DbContextOptions<ErpDbContext> options) : DbContext(op
     public DbSet<AssetCountCampaign> CountCampaigns => Set<AssetCountCampaign>();
     public DbSet<AssetCountScan> CountScans => Set<AssetCountScan>();
     public DbSet<AssetTimelineLink> TimelineLinks => Set<AssetTimelineLink>();
+    // ASSETS-deep P3 (051/053/055/056/057/058/059)
+    public DbSet<AssetRevaluation> Revaluations => Set<AssetRevaluation>();
+    public DbSet<AssetDisposalHandoff> DisposalHandoffs => Set<AssetDisposalHandoff>();
+    public DbSet<AssetDisposalHandoffException> DisposalHandoffExceptions => Set<AssetDisposalHandoffException>();
+    public DbSet<AssetLease> Leases => Set<AssetLease>();
+    public DbSet<AssetInsurancePolicy> InsurancePolicies => Set<AssetInsurancePolicy>();
+    public DbSet<AssetRegisterReconciliation> RegisterReconciliations => Set<AssetRegisterReconciliation>();
     public DbSet<Project> Projects => Set<Project>();
     public DbSet<ProjectTask> ProjectTasks => Set<ProjectTask>();
     // ASSETS-deep P4 — project cost control (prefixes pwg/pbs/pjbl/pas/pte/pts/pex/pcmt/pac/pcr)
@@ -2778,6 +2785,77 @@ public class ErpDbContext(DbContextOptions<ErpDbContext> options) : DbContext(op
             e.HasOne<FixedAsset>().WithMany().HasForeignKey(x => x.AssetId).OnDelete(DeleteBehavior.Restrict);
         });
 
+        // P3 (051/053/055/056/057/058/059) — additive tables; landed asset tables untouched
+        mb.Entity<AssetRevaluation>(e =>
+        {
+            e.ToTable("asset_revaluations");
+            e.HasKey(x => x.Id);
+            // the pending→approved flip is the maker-checker token — a stale second approval
+            // matches zero rows and posts no second journal (same pattern as the P1 reassessment)
+            e.Property(x => x.Status).IsConcurrencyToken();
+            e.HasIndex(x => new { x.TenantId, x.LegalEntityId });
+            e.HasIndex(x => x.AssetId);
+            e.HasIndex(x => x.BookId);
+            e.HasOne<FixedAsset>().WithMany().HasForeignKey(x => x.AssetId).OnDelete(DeleteBehavior.Restrict);
+            e.HasOne<AssetBook>().WithMany().HasForeignKey(x => x.BookId).OnDelete(DeleteBehavior.Restrict);
+            e.HasOne<AssetRevaluation>().WithMany().HasForeignKey(x => x.ReversalOfId).OnDelete(DeleteBehavior.Restrict);
+        });
+
+        mb.Entity<AssetDisposalHandoff>(e =>
+        {
+            e.ToTable("asset_disposal_handoffs");
+            e.HasKey(x => x.Id);
+            // 056 AC1: replay does not duplicate — the unique index over the external transaction
+            // id is the race guard; the app-level pre-check only names the collision
+            e.HasIndex(x => new { x.TenantId, x.LegalEntityId, x.ExternalTransactionId }).IsUnique();
+            e.HasIndex(x => new { x.TenantId, x.LegalEntityId });
+            e.HasIndex(x => x.AssetId);
+            e.HasOne<FixedAsset>().WithMany().HasForeignKey(x => x.AssetId).OnDelete(DeleteBehavior.Restrict);
+            e.HasOne<AssetEvent>().WithMany().HasForeignKey(x => x.DisposalEventId).OnDelete(DeleteBehavior.Restrict);
+            e.HasOne<Journal>().WithMany().HasForeignKey(x => x.JournalId).OnDelete(DeleteBehavior.Restrict);
+        });
+
+        mb.Entity<AssetDisposalHandoffException>(e =>
+        {
+            e.ToTable("asset_disposal_handoff_exceptions");
+            e.HasKey(x => x.Id);
+            e.HasIndex(x => new { x.TenantId, x.LegalEntityId });
+            e.HasIndex(x => x.HandoffId);
+            e.HasOne<AssetDisposalHandoff>().WithMany().HasForeignKey(x => x.HandoffId).OnDelete(DeleteBehavior.Restrict);
+        });
+
+        mb.Entity<AssetLease>(e =>
+        {
+            e.ToTable("asset_leases");
+            e.HasKey(x => x.Id);
+            e.HasIndex(x => new { x.TenantId, x.LegalEntityId });
+            e.HasIndex(x => x.AssetId);
+            e.HasIndex(x => x.BookId);
+            e.HasOne<FixedAsset>().WithMany().HasForeignKey(x => x.AssetId).OnDelete(DeleteBehavior.Restrict);
+            e.HasOne<AssetBook>().WithMany().HasForeignKey(x => x.BookId).OnDelete(DeleteBehavior.Restrict);
+        });
+
+        mb.Entity<AssetInsurancePolicy>(e =>
+        {
+            e.ToTable("asset_insurance_policies");
+            e.HasKey(x => x.Id);
+            e.HasIndex(x => new { x.TenantId, x.LegalEntityId });
+            e.HasIndex(x => new { x.TenantId, x.LegalEntityId, x.AssetId }); // per-asset history scans (058)
+            e.HasOne<FixedAsset>().WithMany().HasForeignKey(x => x.AssetId).OnDelete(DeleteBehavior.Restrict);
+        });
+
+        mb.Entity<AssetRegisterReconciliation>(e =>
+        {
+            e.ToTable("asset_register_reconciliations");
+            e.HasKey(x => x.Id);
+            // the provisional→completed flip is the sign-off token — a stale second sign-off
+            // matches zero rows (same pattern as the landed asset_events.JournalId token)
+            e.Property(x => x.Status).IsConcurrencyToken();
+            e.HasIndex(x => new { x.TenantId, x.LegalEntityId });
+            e.HasIndex(x => x.BookId);
+            e.HasOne<AssetBook>().WithMany().HasForeignKey(x => x.BookId).OnDelete(DeleteBehavior.Restrict);
+        });
+
         mb.Entity<Project>(e =>
         {
             e.ToTable("projects");
@@ -3389,7 +3467,11 @@ public class ErpDbContext(DbContextOptions<ErpDbContext> options) : DbContext(op
                      // no sequence), case notes (scno — scn/scr are taken), notification log
                      // (snl), charge candidates (wcc), acceptance evidence (wae), PM plans
                      // (pmp) + generations (pmg) — no seeds, so all start at 1
-                     "wpt", "wll", "wel", "fsb", "scno", "snl", "wcc", "wae", "pmp", "pmg" })
+                     "wpt", "wll", "wel", "fsb", "scno", "snl", "wcc", "wae", "pmp", "pmg",
+                     // ASSETS-deep P3 (AddAssetsDeepP3): revaluations (arv), disposal handoffs
+                     // (adh) + their exception rows (adhe), lease facts (ale), insurance policy
+                     // versions (aip), register reconciliations (arr) — no seeds, all start at 1
+                     "arv", "adh", "adhe", "ale", "aip", "arr" })
             mb.HasSequence<long>($"doc_{prefix}");
         mb.HasSequence<long>("doc_a", s => s.StartsAt(2));
         mb.HasSequence<long>("doc_fxr", s => s.StartsAt(3));

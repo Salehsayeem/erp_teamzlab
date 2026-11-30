@@ -13,6 +13,7 @@ public interface IAssetService
     (object? data, string? code, string? message) ProposeTransfer(CurrentUser user, string assetId, string toLocationId, DateTimeOffset effectiveAt);
     (object? data, string? code, string? message) ProposeImpairment(CurrentUser user, string assetId, decimal amount, string reason);
     (object? data, string? code, string? message) ApproveImpairment(CurrentUser approver, string assetId, string eventId);
-    (object? data, string? code, string? message) ProposeDisposal(CurrentUser user, string assetId, decimal proceeds, string reason);
+    (object? data, string? code, string? message) ProposeDisposal(CurrentUser user, string assetId, decimal proceeds, string reason,
+        DateOnly? retiredOn = null, bool proceedsEstimated = false); // 055 ext: bounds + estimate flag
     (object? data, string? code, string? message) ApproveDisposal(CurrentUser approver, string assetId, string eventId);
 }

@@ -282,7 +282,12 @@ public sealed class AssetService(
         return SaveApproval(assetId, eventId);
     }
 
-    public (object? data, string? code, string? message) ProposeDisposal(CurrentUser user, string assetId, decimal proceeds, string reason)
+    // 055 ext: RetiredOn bounds the retirement date — not before the available-for-use date,
+    // and not inside a closed/soft-closed period boundary (the landed PERIOD_LOCKED semantics);
+    // unknown proceeds take the estimate path and flag final settlement as pending until a
+    // receipt links to the disposal (056 edge clears the flag)
+    public (object? data, string? code, string? message) ProposeDisposal(CurrentUser user, string assetId, decimal proceeds, string reason,
+        DateOnly? retiredOn = null, bool proceedsEstimated = false)
     {
         var asset = assets.FindAsset(assetId);
         if (asset is null) return (null, "ASSET_NOT_FOUND", "Fixed asset not found.");
@@ -290,11 +295,26 @@ public sealed class AssetService(
             return (null, "ASSET_STATE_ERROR", $"Only active assets can be disposed (current: {asset.Status}).");
         if (assets.FindPendingEvent(assetId, "dispose") is not null)
             return (null, "ASSET_STATE_ERROR", "A disposal proposal is already pending for this asset.");
+        if (retiredOn is { } retired && asset.InServiceDate is { } inService
+            && retired < DateOnly.FromDateTime(inService.UtcDateTime))
+            return (null, "VALIDATION_ERROR",
+                $"The retirement date {retired:yyyy-MM-dd} precedes the available-for-use date {inService:yyyy-MM-dd} (055 AC1).");
+        if (retiredOn is { } date)
+        {
+            var period = db.FiscalPeriods.FirstOrDefault(p => p.TenantId == ec.TenantId && p.LegalEntityId == ec.EntityId
+                && p.StartDate <= date && p.EndDate >= date);
+            if (period is { Status: PeriodStatus.SoftClosed or PeriodStatus.Closed })
+                return (null, "PERIOD_LOCKED", $"The retirement date {date:yyyy-MM-dd} falls inside closed period {period.Name} (055 AC1 close boundary).");
+        }
 
         var carrying = asset.Cost - asset.AccumulatedDepreciation;
         var evt = NewEvent(user, assetId, "dispose", proceeds);
         assets.AddEvent(evt);
-        audit.Log(user, "propose", "asset_disposal", evt.Id, $"Disposal proposed for {assetId} at proceeds {proceeds:0.00}: {reason}");
+        if (proceedsEstimated) assets.SetAssetSettlementPending(asset, true); // cleared when the receipt links
+        audit.Log(user, "propose", "asset_disposal", evt.Id,
+            $"Disposal proposed for {assetId} at proceeds {proceeds:0.00}: {reason}"
+            + (retiredOn is { } r ? $" (retired {r:yyyy-MM-dd})" : "")
+            + (proceedsEstimated ? "; proceeds ESTIMATED — final settlement pending" : ""));
         assets.Save();
         return (new
         {
@@ -305,6 +325,8 @@ public sealed class AssetService(
                 proceeds,
                 gainLoss = proceeds - carrying,
                 outcome = proceeds > carrying ? "Gain" : proceeds < carrying ? "Loss" : "BreakEven",
+                settlementPending = proceedsEstimated,
+                retiredOn,
             },
         }, null, null);
     }

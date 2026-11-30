@@ -590,3 +590,95 @@ expect_json 'j.data.steps.find(s=>s.stepId==="SMOKE-S2").fired' "false" "uncross
 req POST "/api/v1/service-cases/$P6CASE/escalations" "$ASSETS" '{"ruleVersion":1,"steps":[{"stepId":"SMOKE-S1","thresholdHours":0}]}'
 expect_status 200 "re-evaluation is retained, not re-fired (037 AC1)"
 expect_json "j.data.steps.find(s=>s.stepId==='SMOKE-S1').notificationAttempts" "1" "exactly-once: one queued notification attempt"
+say "ASSETS-deep P3: custody-as-of, revaluations, disposal handoffs, leases, insurance, register recon (051/053/055/056/057/058/059)"
+# section-scoped P3 block — textual union with the P1/P2 blocks above (fresh assets only).
+req POST /api/v1/assets "$ASSETS" "{\"tag\":\"SMOKE-FAP3-$RUN\",\"serial\":\"SMOKE-SN3-$RUN\",\"name\":\"Smoke Asset P3\",\"category\":\"Equipment\",\"cost\":600,\"locationId\":\"LOC-A1\"}"
+expect_status 201 "POST /assets (P3 draft)"
+FAP3=$(printf '%s' "$BODY" | jget 'j.data.id')
+req POST "/api/v1/assets/$FAP3/capitalizations" "$ASSETS" "{\"sourceProjectId\":null,\"amount\":600}" "Idempotency-Key: $RUN-cap3"
+expect_status 201 "POST /assets/{id}/capitalizations (P3 asset to active)"
+CAP3=$(printf '%s' "$BODY" | jget 'j.data.event.id')
+req POST "/api/v1/assets/$FAP3/capitalizations/$CAP3/approvals" "$ACHECK" '{}'
+expect_status 200 "checker approves P3 capitalization"
+
+# 051: transfer + as-of custody history (one negative per gate: missing date is a 400)
+req POST "/api/v1/assets/$FAP3/transfers" "$ASSETS" "{\"toLocationId\":\"LOC-B1\",\"effectiveAt\":\"$(date -u +%FT%TZ)\"}"
+expect_status 201 "POST /assets/{id}/transfers (effective-dated custody event)"
+req GET "/api/v1/assets/$FAP3/custody-as-of?date=$(date +%F)" "$ASSETS"
+expect_status 200 "GET /assets/{id}/custody-as-of (051 AC3 as-of report)"
+expect_json 'j.data.locationId' "LOC-B1" "as-of today returns the transferred-to location"
+req GET "/api/v1/assets/$FAP3/custody-as-of" "$ASSETS"
+expect_status 400 "custody-as-of without a date is a validation error"
+
+# 053: evidence-gated revaluation with preview + maker-checker approval; posted immutable
+req POST "/api/v1/assets/$FAP3/revaluations" "$ASSETS" "{\"bookCode\":\"CORPORATE\",\"adjustmentAmount\":100,\"evidenceRef\":\"SMOKE-VAL-$RUN\",\"reason\":\"Smoke appraisal uplift\"}" "Idempotency-Key: $RUN-arv"
+expect_status 201 "POST /assets/{id}/revaluations (evidence-gated proposal)"
+expect_json 'j.data.preview.resultingAmount' "700" "preview identity: prior + adjustment = resulting (053 AC2)"
+ARV=$(printf '%s' "$BODY" | jget 'j.data.revaluation.id')
+req POST "/api/v1/assets/$FAP3/revaluations/$ARV/approvals" "$AMAKER" '{}'
+expect_status 403 "maker-only role cannot approve revaluation (assets:approve gate)"
+req POST "/api/v1/assets/$FAP3/revaluations/$ARV/approvals" "$ACHECK" '{}'
+expect_status 200 "checker approves revaluation (journal posts)"
+req POST "/api/v1/assets/$FAP3/revaluations/$ARV/approvals" "$ACHECK" '{}'
+expect_status 409 "posted revaluation is immutable (053 AC3)"
+
+# 055 ext + 056: disposal with estimated proceeds -> handoff (replay-safe) + exception queue
+req POST "/api/v1/assets/$FAP3/disposals" "$ASSETS" "{\"proceeds\":0,\"reason\":\"Smoke P3 scrappage\",\"proceedsEstimated\":true}" "Idempotency-Key: $RUN-dis3"
+expect_status 201 "POST /assets/{id}/disposals (estimate path)"
+DISEVT3=$(printf '%s' "$BODY" | jget 'j.data.event.id')
+req POST "/api/v1/assets/$FAP3/disposals/$DISEVT3/approvals" "$ACHECK" '{}'
+expect_status 200 "checker approves P3 disposal"
+req POST /api/v1/asset-disposal-handoffs "$ASSETS" "{\"assetId\":\"$FAP3\",\"disposalEventId\":\"$DISEVT3\",\"externalTransactionId\":\"SMOKE-EXT-$RUN\",\"correlationId\":\"SMOKE-COR-$RUN\"}" "Idempotency-Key: $RUN-adh1"
+expect_status 201 "POST /asset-disposal-handoffs (acknowledged handoff)"
+ADH=$(printf '%s' "$BODY" | jget 'j.data.handoff.id')
+expect_json 'j.data.handoff.settlementPending' "true" "estimate path flags final settlement pending (055 ext)"
+req POST /api/v1/asset-disposal-handoffs "$ASSETS" "{\"assetId\":\"$FAP3\",\"disposalEventId\":\"$DISEVT3\",\"externalTransactionId\":\"SMOKE-EXT-$RUN\"}" "Idempotency-Key: $RUN-adh2"
+expect_status 200 "replay with the same external id returns the SAME handoff (056 AC1)"
+req POST /api/v1/asset-disposal-handoffs "$ASSETS" "{\"assetId\":\"$FAP3\",\"disposalEventId\":\"$DISEVT3\",\"externalTransactionId\":\"SMOKE-EXT-BAD-$RUN\",\"lines\":[{\"accountCode\":\"1600\",\"accountName\":\"Fixed Asset - Cost\",\"debit\":100,\"credit\":0}]}" "Idempotency-Key: $RUN-adh3"
+expect_status 201 "unbalanced candidate lands as an Exception handoff (056 AC2)"
+expect_json 'j.data.handoff.status' "Exception" "unbalanced candidate does not post"
+req GET /api/v1/asset-disposal-handoffs/exceptions "$ASSETS"
+expect_status 200 "GET /asset-disposal-handoffs/exceptions (visible queue)"
+req POST "/api/v1/asset-disposal-handoffs/$ADH/receipts" "$ASSETS" "{\"receiptRef\":\"SMOKE-RCP-$RUN\"}"
+expect_status 200 "later receipt links to the existing disposal without reposting (056 edge)"
+expect_json 'j.data.settlementPending' "false" "receipt link clears the settlement-pending flag"
+
+# 057: lease facts — the module refuses derived liability measurement
+req POST /api/v1/asset-leases "$AMAKER" "{\"assetId\":\"$FAP3\",\"contractRef\":\"\",\"startDate\":\"2026-01-01\",\"effectiveDate\":\"2026-01-01\",\"bookCode\":\"CORPORATE\",\"sourceVersion\":\"\"}"
+expect_status 400 "lease import without contract/source version is a validation error"
+req POST /api/v1/asset-leases "$ASSETS" "{\"assetId\":\"$FAP3\",\"contractRef\":\"SMOKE-LSE-$RUN\",\"startDate\":\"2026-01-01\",\"effectiveDate\":\"2026-01-01\",\"bookCode\":\"CORPORATE\",\"sourceVersion\":\"v1\",\"leaseLiability\":500}"
+expect_status 400 "the module REFUSES derived lease liability (057 AC3)"
+req POST /api/v1/asset-leases "$ASSETS" "{\"assetId\":\"$FAP3\",\"contractRef\":\"SMOKE-LSE-$RUN\",\"startDate\":\"2026-01-01\",\"effectiveDate\":\"2026-01-01\",\"bookCode\":\"CORPORATE\",\"sourceVersion\":\"v1\"}" "Idempotency-Key: $RUN-ale"
+expect_status 201 "POST /asset-leases (reference facts only)"
+req GET "/api/v1/assets/$FAP3/lease" "$ASSETS"
+expect_status 200 "GET /assets/{id}/lease (057 AC1 ownership/lease status + contract ref)"
+expect_json 'j.data.ownershipStatus' "Leased" "asset reads as Leased with the contract reference"
+
+# 058: insurance policies as labeled measures (needs an ACTIVE asset — fresh one)
+req POST /api/v1/assets "$ASSETS" "{\"tag\":\"SMOKE-FAI3-$RUN\",\"serial\":\"SMOKE-SNI3-$RUN\",\"name\":\"Smoke Insured P3\",\"category\":\"Equipment\",\"cost\":600,\"locationId\":\"LOC-A1\"}"
+expect_status 201 "POST /assets (P3 insured draft)"
+FAI3=$(printf '%s' "$BODY" | jget 'j.data.id')
+req POST "/api/v1/assets/$FAI3/capitalizations" "$ASSETS" "{\"sourceProjectId\":null,\"amount\":600}" "Idempotency-Key: $RUN-cap4"
+CAPI3=$(printf '%s' "$BODY" | jget 'j.data.event.id')
+req POST "/api/v1/assets/$FAI3/capitalizations/$CAPI3/approvals" "$ACHECK" '{}'
+expect_status 200 "checker approves insured-asset capitalization"
+req POST /api/v1/asset-insurance-policies "$ASSETS" "{\"assetId\":\"$FAI3\",\"policyNumber\":\"SMOKE-POL-$RUN\",\"provider\":\"Delta Insurance\",\"insuredValue\":500,\"valuationDate\":\"$(date +%F)\",\"effectiveFrom\":\"$(date +%F)\",\"effectiveTo\":null,\"coverageScope\":\"Full asset\"}" "Idempotency-Key: $RUN-aip"
+expect_status 201 "POST /asset-insurance-policies (058 policy version)"
+req GET "/api/v1/assets/$FAI3/insurance" "$ASSETS"
+expect_status 200 "GET /assets/{id}/insurance (distinct labeled measures)"
+expect_json 'j.data.measures.insuranceValue' "500" "insurance value is its own labeled measure"
+expect_json 'j.data.measures.carryingValue' "600" "carrying value stays the register measure (058 AC1)"
+
+# 059: register reconciliation — provisional while the GL period is open, sign-off gates
+req POST /api/v1/asset-register-reconciliations "$ASSETS" "{\"periodId\":\"SMOKE-RP-$RUN\",\"bookCode\":\"CORPORATE\"}" "Idempotency-Key: $RUN-arr"
+expect_status 201 "POST /asset-register-reconciliations (variance + drilldown)"
+ARR=$(printf '%s' "$BODY" | jget 'j.data.reconciliation.id')
+expect_json 'j.data.reconciliation.provisional' "true" "unidentifiable period keeps the recon provisional (059 edge)"
+req POST "/api/v1/asset-register-reconciliations/$ARR/sign-offs" "$AMAKER" '{}'
+expect_status 403 "maker-only role cannot sign off a reconciliation"
+req POST "/api/v1/asset-register-reconciliations/$ARR/sign-offs" "$ASSETS" '{}'
+expect_status 409 "the preparer cannot review their own reconciliation"
+req POST "/api/v1/asset-register-reconciliations/$ARR/sign-offs" "$ACHECK" '{}'
+expect_status 409 "final sign-off blocked while the GL period is not final (GL_PERIOD_NOT_FINAL)"
+req GET "/api/v1/asset-register-reconciliations/$ARR" "$ASSETS"
+expect_status 200 "GET /asset-register-reconciliations/{id} (stored snapshot + drilldown)"

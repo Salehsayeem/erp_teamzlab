@@ -92,8 +92,10 @@ public sealed class AssetsRepository(ErpDbContext db, EntityContext ec) : IAsset
     public void SetAssetStatus(object asset, AssetStatus status) => Set(asset, nameof(FixedAsset.Status), status);
     public void SetAssetLocation(object asset, string locationId) => Set(asset, nameof(FixedAsset.LocationId), locationId);
     public void SetAssetAccumulated(object asset, decimal accumulated) => Set(asset, nameof(FixedAsset.AccumulatedDepreciation), accumulated);
+    public void SetAssetCost(object asset, decimal cost) => Set(asset, nameof(FixedAsset.Cost), cost);
     public void SetAssetSourceProject(object asset, string? sourceProjectId) => Set(asset, nameof(FixedAsset.SourceProjectId), sourceProjectId);
     public void SetAssetInServiceDate(object asset, DateTimeOffset inServiceDate) => Set(asset, nameof(FixedAsset.InServiceDate), inServiceDate);
+    public void SetAssetSettlementPending(object asset, bool pending) => Set(asset, nameof(FixedAsset.SettlementPending), pending);
     public void SetEventJournal(object assetEvent, string journalId) => Set(assetEvent, nameof(AssetEvent.JournalId), journalId);
     public void SetProjectStatus(object project, ProjectStatus status) => Set(project, nameof(Project.Status), status);
     // P4 governance stamps (019ext): closure data survives a reopen — reopen writes its own columns

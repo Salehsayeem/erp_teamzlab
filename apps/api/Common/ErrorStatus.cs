@@ -53,6 +53,9 @@ public static class ErrorStatus
         // generic gate rejection
         "WO_LINE_CATEGORY_REQUIRED" or "NOTIFICATION_EVENT_UNKNOWN" or "SOURCE_ENTRY_INELIGIBLE" => 400,
         "SYNC_PERMISSION_EXPIRED" => 403,
+        // ASSETS-deep P3 — brief-pinned 400 (057 AC3): lease liability/term derivation is refused
+        // as a request-shape error — the fixed-asset module never measures leases itself
+        "LEASE_MEASUREMENT_UNSUPPORTED" => 400,
         "FORBIDDEN" or "DELEGATION_SCOPE_DENIED" or "DISPOSITION_SOD_ERROR" => 403,
         _ when code.EndsWith("_NOT_FOUND", StringComparison.Ordinal) => 404,
         _ => 409,

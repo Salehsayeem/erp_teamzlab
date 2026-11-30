@@ -88,6 +88,10 @@ public static class ServiceCollectionExtensions
         services.AddScoped<IFieldOpsService, FieldOpsService>();
         services.AddScoped<IFieldSyncService, FieldSyncService>();
         services.AddScoped<IPmPlanService, PmPlanService>();
+        // ASSETS-deep P3 — events depth (051/053/055/056/057/058/059)
+        services.AddScoped<IAssetEventsDeepRepository, AssetEventsDeepRepository>();
+        services.AddScoped<IAssetEventsDeepService, AssetEventsDeepService>();
+        services.AddScoped<IAssetRegisterReconService, AssetRegisterReconService>();
         services.AddScoped<IAuditRepository, AuditRepository>();
         services.AddScoped<IFiscalPeriodRepository, FiscalPeriodRepository>();
         services.AddScoped<IAccountRepository, AccountRepository>();

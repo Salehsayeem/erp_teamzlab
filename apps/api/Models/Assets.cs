@@ -10,7 +10,8 @@ public enum AssetStatus { Cip, Draft, Active, Disposed }
 // and the disposal's Dr 1500 write-off cancels both exactly
 public record FixedAsset(string Id, string TenantId, string LegalEntityId, string Tag, string Serial,
     string Name, string Category, decimal Cost, decimal AccumulatedDepreciation, string LocationId,
-    AssetStatus Status, string? SourceProjectId, DateTimeOffset? InServiceDate, string CreatedBy, DateTimeOffset CreatedAt);
+    AssetStatus Status, string? SourceProjectId, DateTimeOffset? InServiceDate, string CreatedBy, DateTimeOffset CreatedAt,
+    bool SettlementPending = false); // 055 ext: retirement approved on estimated/unknown proceeds — cleared when the receipt links
 
 // one history row per asset state change (051 AC1/AC3, 053 AC3); JournalId "" = proposal not yet
 // approved — the linked journal id is stamped on approval, which is what makes the event "Posted"
@@ -110,6 +111,60 @@ public record AssetTimelineLink(string Id, string TenantId, string LegalEntityId
 
 // P4 002ext: the lifecycle adds Completed before the gated closure; the additive trailing
 // columns are the 019ext closure/waiver/reopen stamps — reopening never erases closure data
+// --- P3: asset events depth (ERP-ASSETS-051/053/055/056/057/058/059) ---------------------------
+
+public enum AssetRevaluationStatus { Pending, Approved }
+
+// Book-specific revaluation (053): evidence-gated, preview carried (prior + adjustment =
+// resulting), posted events immutable — a correction is a NEW linked reversal (ReversalOfId)
+// whose adjustment pairs the target exactly. JournalId "" = pending; approval stamps it, and
+// the status column is the maker-checker token (stale second approval matches zero rows).
+public record AssetRevaluation(string Id, string TenantId, string LegalEntityId, string AssetId,
+    string BookId, decimal AdjustmentAmount, string EvidenceRef, string Reason,
+    AssetRevaluationStatus Status, string JournalId, string ProposedBy, DateTimeOffset ProposedAt,
+    string? ApprovedBy, DateTimeOffset? ApprovedAt, string? ReversalOfId);
+
+public enum DisposalHandoffStatus { Acknowledged, Exception }
+
+// External disposal handoff (056): replay-safe by external transaction id (unique per
+// tenant+entity — the index is the guard, the pre-check names the collision); payload hash +
+// correlation id retained; a later receipt links to the SAME disposal without reposting.
+public record AssetDisposalHandoff(string Id, string TenantId, string LegalEntityId,
+    string ExternalTransactionId, string AssetId, string DisposalEventId, decimal Proceeds,
+    decimal CarryingValue, string JournalId, DisposalHandoffStatus Status, string PayloadHash,
+    string? CorrelationId, string? ReceiptRef, string CreatedBy, DateTimeOffset CreatedAt);
+
+// Exception-queue row (056 AC2): an unbalanced/unmapped candidate lands here with its reason —
+// never silently dropped, never posted.
+public record AssetDisposalHandoffException(string Id, string TenantId, string LegalEntityId,
+    string HandoffId, string ReasonCode, string Detail, string CreatedBy, DateTimeOffset CreatedAt);
+
+// Lease fact row (057): reference data ONLY — the module never derives lease liability or term
+// (057 AC3); measurement stays with the lease/accounting policy component. The import validates
+// contract/asset/book/effective date/source version.
+public record AssetLease(string Id, string TenantId, string LegalEntityId, string AssetId,
+    string ContractRef, string? Lessor, DateOnly StartDate, DateOnly? EndDate, DateOnly EffectiveDate,
+    string BookId, string SourceVersion, string CreatedBy, DateTimeOffset CreatedAt);
+
+// Insurance policy version (058): append-only effective-dated facts — coverage is NEVER a book
+// value input; an update creates a NEW row and prior rows keep their values + evidence.
+public record AssetInsurancePolicy(string Id, string TenantId, string LegalEntityId, string AssetId,
+    string PolicyNumber, string Provider, decimal InsuredValue, DateOnly ValuationDate,
+    string? CoverageScope, string? EvidenceRef, DateOnly EffectiveFrom, DateOnly? EffectiveTo,
+    string CreatedBy, DateTimeOffset CreatedAt);
+
+public enum RegisterReconStatus { Provisional, Completed }
+
+// Register-vs-GL reconciliation (059): register-minus-ledger variance per entity+book+period
+// with drill-down rows in the snapshot; GL period not final → provisional and final sign-off
+// blocked; a non-zero variance blocks sign-off; completion stores preparer/reviewer/snapshot id.
+public record AssetRegisterReconciliation(string Id, string TenantId, string LegalEntityId,
+    string BookId, string PeriodId, RegisterReconStatus Status, decimal RegisterCost,
+    decimal RegisterAccumulated, decimal LedgerCost, decimal LedgerAccumulated, decimal Variance,
+    int UnpostedCount, int RejectedCount, int OutOfBalanceCount, string SnapshotId, string SnapshotJson,
+    string PreparedBy, DateTimeOffset PreparedAt, string? ReviewedBy, DateTimeOffset? ReviewedAt,
+    string CreatedBy, DateTimeOffset CreatedAt);
+
 public record Project(string Id, string TenantId, string LegalEntityId, string Name, ProjectStatus Status,
     decimal Budget, string ManagerId, string Currency, string? CustomerId, string CreatedBy, DateTimeOffset CreatedAt,
     string? ClosedBy = null, DateTimeOffset? ClosedAt = null, string? ReopenedBy = null,

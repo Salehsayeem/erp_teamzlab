@@ -8,7 +8,10 @@ public record CapitalizeAssetRequest(string? SourceProjectId, decimal Amount);
 public record RunDepreciationRequest(string PeriodId, string? Book = null);
 public record TransferAssetRequest(string ToLocationId, DateTimeOffset EffectiveAt);
 public record ImpairAssetRequest(decimal Amount, string Reason);
-public record DisposeAssetRequest(decimal Proceeds, string Reason);
+// 055 ext: RetiredOn bounds the retirement date (not before available-for-use, not inside a
+// closed period boundary); ProceedsEstimated flags the zero/estimate path — final settlement
+// stays pending until a receipt links to the disposal (056 edge)
+public record DisposeAssetRequest(decimal Proceeds, string Reason, DateOnly? RetiredOn = null, bool ProceedsEstimated = false);
 
 public record CreateProjectRequest(string Name, decimal Budget, string ManagerId, string? CustomerId);
 public record CreateTaskRequest(string Name, decimal HoursEstimate);
@@ -104,3 +107,24 @@ public record CreateRevrecExportRequest(string BatchKey, string? ContractVersion
 public record CreateCurrencyConversionRequest(DateOnly ConversionDate, decimal Amount,
     string SourceCurrency, string TargetCurrency);
 public record RevalueCurrencyConversionRequest(DateOnly ConversionDate, string? Reason);
+// --- ASSETS-deep P3 (051/053/055/056/057/058/059) ---------------------------------------------
+// landed disposal request extended ADDITIVELY (055 ext): the retirement date bounds and the
+// unknown-proceeds estimate flag — existing two-field call sites/bindings compile unchanged
+public record ProposeRevaluationRequest(string? BookCode, decimal AdjustmentAmount, string EvidenceRef, string Reason, string? ReversalOfRevaluationId);
+
+public record CreateDisposalHandoffRequest(string AssetId, string DisposalEventId, string ExternalTransactionId,
+    string? CorrelationId, string? ReceiptRef, List<DisposalHandoffLineRequest>? Lines);
+public record DisposalHandoffLineRequest(string AccountCode, string AccountName, decimal Debit, decimal Credit);
+public record LinkHandoffReceiptRequest(string ReceiptRef);
+
+// LeaseLiability/LeaseTermMonths exist ONLY so the module can REFUSE them (057 AC3) — a payload
+// carrying either is measurement the fixed-asset module must never derive.
+public record CreateAssetLeaseRequest(string AssetId, string ContractRef, string? Lessor, DateOnly StartDate,
+    DateOnly? EndDate, DateOnly EffectiveDate, string? BookCode, string SourceVersion,
+    decimal? LeaseLiability = null, int? LeaseTermMonths = null);
+
+public record CreateInsurancePolicyRequest(string AssetId, string PolicyNumber, string Provider,
+    decimal InsuredValue, DateOnly ValuationDate, DateOnly EffectiveFrom, DateOnly? EffectiveTo,
+    string? CoverageScope, string? EvidenceRef);
+
+public record CreateRegisterReconciliationRequest(string PeriodId, string? BookCode);
