@@ -1,7 +1,9 @@
 using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
+using Erp.Api.Data;
 using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.EntityFrameworkCore;
 using Xunit;
 
 // ASSETS-deep P7 — field ops, evidence, notifications, billing prep, PM
@@ -233,6 +235,60 @@ public class AssetsDeepP7Tests : IClassFixture<TestApiFactory>
         var consumption = issueRows.Where(p => S(p, "status") == "Issued").Sum(p => p.GetProperty("qty").GetDecimal())
             - issueRows.Where(p => S(p, "status") == "Returned").Sum(p => p.GetProperty("qty").GetDecimal());
         Assert.Equal(3m, consumption);
+    }
+
+    // racers answer 2xx on success with no error envelope — null means "this one won"
+    private static string? TryCode(HttpResponseMessage res)
+    {
+        var root = JsonDocument.Parse(res.Content.ReadAsStream()).RootElement;
+        return root.TryGetProperty("error", out var e) ? e.GetProperty("code").GetString() : null;
+    }
+
+    // ---- F-1: two unkeyed issues racing on one reservation consume it exactly once ----
+    // Deterministic barrier (JournalRaceHardening convention): a held FOR UPDATE lock on the
+    // reservation row parks both racers inside SaveChanges AFTER they passed the open-state
+    // gate — the release lets both through, so the double consumption is observed every run.
+    [Fact]
+    public async Task Concurrent_Issues_On_One_Reservation_Decrement_Stock_Exactly_Once()
+    {
+        var sku = $"P7-SKU3-{_run}";
+        await SeedStock(sku, 10m);
+        var woId = await SeedWorkOrder();
+        var reserve = await PostAsync($"/api/v1/work-orders/{woId}/part-reservations", new
+        {
+            itemSku = sku, locationId = "LOC-A1", qty = 4m, reservedUntil = "2027-01-10T00:00:00Z",
+        }, Officer, $"p7-res-r-{_run}");
+        var reservationId = S((await Json(reserve)).GetProperty("data"), "id");
+
+        var options = new DbContextOptionsBuilder<ErpDbContext>()
+            .UseNpgsql(_factory.ConnectionString).Options;
+        using var dbB = new ErpDbContext(options);
+        using var txB = dbB.Database.BeginTransaction();
+        dbB.WoPartTransactions
+            .FromSql($"SELECT * FROM wo_part_transactions WHERE id = {reservationId} FOR UPDATE")
+            .ToList();
+
+        var r1 = PostAsync($"/api/v1/work-orders/{woId}/part-issues", new { reservationId, qty = 4m }, Officer);
+        var r2 = PostAsync($"/api/v1/work-orders/{woId}/part-issues", new { reservationId, qty = 4m }, Officer);
+        await Task.Delay(2000); // both racers parked by construction
+        txB.Commit();
+        await Task.WhenAll(r1, r2);
+
+        var statuses = new[] { (await r1).StatusCode, (await r2).StatusCode };
+        Assert.Single(statuses, s => s == HttpStatusCode.Created);
+        Assert.Single(statuses, s => s == HttpStatusCode.Conflict);
+        var codes = new[] { TryCode(await r1), TryCode(await r2) };
+        Assert.Single(codes, c => c is null);
+        Assert.Single(codes, c => c == "ASSET_STATE_ERROR");
+
+        // exactly ONE issue row — the reservation was consumed once (RED witnessed two)
+        var issues = await GetAsync($"/api/v1/work-orders/{woId}/part-issues", Officer);
+        Assert.Single(issues.GetProperty("data").EnumerateArray()
+            .Where(p => S(p, "status") == "Issued"));
+        var stock = await GetAsync("/api/v1/stock", Admin);
+        Assert.Equal(6m, stock.GetProperty("data").EnumerateArray()
+            .Where(s => S(s, "itemSku") == sku)
+            .Sum(s => s.GetProperty("qtyOnHand").GetDecimal()));
     }
 
     // ---- 032: overlap rejection, authorized exception, category mapping, zero-work gate ----
