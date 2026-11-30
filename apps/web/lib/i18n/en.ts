@@ -3658,6 +3658,16 @@ export const en = {
     TIMESHEET_STATE_ERROR: "That timesheet state change is not allowed.",
     TASK_NOT_FOUND: "The task was not found.",
     TASK_STATE_ERROR: "A completed task cannot be updated.",
+    // ASSETS-deep P5 — billing & revenue handoff (milestones/rate cards/T&M runs/revrec/currency)
+    BILLING_REQUEST_EXISTS: "A billing request already exists for this milestone and contract version.",
+    CONVERSION_NOT_FOUND: "The currency conversion was not found.",
+    MILESTONE_NOT_INVOICE_ELIGIBLE: "The milestone is not invoice-eligible — acceptance evidence and approval are required first.",
+    MILESTONE_NOT_FOUND: "The milestone was not found.",
+    BATCH_NOT_FOUND: "The revrec export batch was not found.",
+    MILESTONE_PERCENTAGE_TOTAL_INVALID: "The contract percentage total would exceed the 100% agreement rule.",
+    MILESTONE_STATE_ERROR: "That milestone state change is not allowed.",
+    RATE_AMBIGUOUS: "Multiple rate cards cover this service date with differing rates — configure explicit precedence first.",
+    RATE_MISSING: "No effective rate card covers this role and service date; billing is blocked rather than priced by assumption.",
     // people (HR & payroll)
     PERSON_DUPLICATE: "A person record with these details already exists.",
     WORKER_NOT_FOUND: "The worker was not found.",

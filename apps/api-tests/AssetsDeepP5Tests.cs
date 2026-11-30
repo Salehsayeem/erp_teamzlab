@@ -250,8 +250,9 @@ public class AssetsDeepP5Tests : IClassFixture<TestApiFactory>
         // eligible → the billing request issues once
         res = await PostAsync($"/api/v1/projects/{projectId}/milestones/{milestoneId}/billing-requests", new { }, Writer);
         Assert.Equal(HttpStatusCode.Created, res.StatusCode);
-        var requestId = Data(await Json(res), "id");
-        Assert.Equal("V1", (await Json(res)).GetProperty("data").GetProperty("contractVersion").GetString());
+        var issued = await Json(res);
+        var requestId = Data(issued, "id");
+        Assert.Equal("V1", issued.GetProperty("data").GetProperty("contractVersion").GetString());
 
         // at most one request per milestone × contract version (015 AC2)
         res = await PostAsync($"/api/v1/projects/{projectId}/milestones/{milestoneId}/billing-requests", new { }, Writer);
@@ -494,9 +495,13 @@ public class AssetsDeepP5Tests : IClassFixture<TestApiFactory>
     public async Task Conversions_Carry_Rate_Metadata_And_Revaluation_Writes_New_Record()
     {
         var projectId = await SeedActiveProject();
-        await SeedUsdAndRate(110m, Today);
+        // unique fixture dates — the resolver is exactly-one-or-block, so tests never share a
+        // (pair, date) slot with each other
+        var d1 = Today.AddDays(10);
+        var d2 = d1.AddDays(1);
+        await SeedUsdAndRate(110m, d1);
         var res = await PostAsync($"/api/v1/projects/{projectId}/currency-conversions",
-            new { conversionDate = Today, amount = 100m, sourceCurrency = "USD", targetCurrency = "BDT" }, Writer);
+            new { conversionDate = d1, amount = 100m, sourceCurrency = "USD", targetCurrency = "BDT" }, Writer);
         Assert.Equal(HttpStatusCode.Created, res.StatusCode);
         var original = (await Json(res)).GetProperty("data");
         var originalId = original.GetProperty("id").GetString()!;
@@ -508,9 +513,9 @@ public class AssetsDeepP5Tests : IClassFixture<TestApiFactory>
         Assert.False(string.IsNullOrWhiteSpace(original.GetProperty("rateDate").GetString()));
 
         // the rate moves — revaluation resolves the NEW rate and writes a NEW record
-        await SeedUsdAndRate(120m, Today.AddDays(1));
+        await SeedUsdAndRate(120m, d2);
         res = await PostAsync($"/api/v1/projects/{projectId}/currency-conversions/{originalId}/revaluations",
-            new { conversionDate = Today.AddDays(1) }, Writer);
+            new { conversionDate = d2 }, Writer);
         Assert.Equal(HttpStatusCode.Created, res.StatusCode);
         var revalued = (await Json(res)).GetProperty("data");
         Assert.Equal(12000m, revalued.GetProperty("targetAmount").GetDecimal());

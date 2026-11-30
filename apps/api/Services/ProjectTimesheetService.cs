@@ -58,7 +58,7 @@ public sealed class ProjectTimesheetService(ErpDbContext db, EntityContext ec, I
 
         var entry = new ProjectTimeEntry(numbers.Next("pte"), ec.TenantId, ec.EntityId, projectId,
             request.TaskId, request.WorkerId, request.WorkDate, request.Hours, null, null,
-            user.Id, DateTimeOffset.UtcNow);
+            request.Billable ?? false, user.Id, DateTimeOffset.UtcNow);
         db.Add(entry);
         audit.Log(user, "create", "project_time_entry", entry.Id,
             $"Time entry {request.Hours:0.##}h on {request.WorkDate:yyyy-MM-dd} for worker {request.WorkerId} (rule {PrecisionRule}); approved duration pending.");

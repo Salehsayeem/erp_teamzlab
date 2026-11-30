@@ -3661,6 +3661,16 @@ export const bn: Dict = {
     TIMESHEET_STATE_ERROR: "টাইমশিটের এই অবস্থা পরিবর্তন অনুমোদিত নয়।",
     TASK_NOT_FOUND: "টাস্ক পাওয়া যায়নি।",
     TASK_STATE_ERROR: "সম্পন্ন টাস্ক আপডেট করা যাবে না।",
+    // ASSETS-deep P5 — billing & revenue handoff (milestones/rate cards/T&M runs/revrec/currency)
+    BILLING_REQUEST_EXISTS: "এই মাইলস্টোন ও চুক্তি সংস্করণের জন্য ইতিমধ্যে একটি বিলিং রিকোয়েস্ট রয়েছে।",
+    CONVERSION_NOT_FOUND: "মুদ্রা রূপান্তর রেকর্ড পাওয়া যায়নি।",
+    MILESTONE_NOT_INVOICE_ELIGIBLE: "মাইলস্টোনটি ইনভয়েস-যোগ্য নয় — প্রথমে গ্রহণযোগ্যতার প্রমাণ ও অনুমোদন আবশ্যক।",
+    MILESTONE_NOT_FOUND: "মাইলস্টোন পাওয়া যায়নি।",
+    BATCH_NOT_FOUND: "রেভরেক এক্সপোর্ট ব্যাচ পাওয়া যায়নি।",
+    MILESTONE_PERCENTAGE_TOTAL_INVALID: "চুক্তির শতাংশের মোট ১০০% চুক্তি নিয়ম অতিক্রম করবে।",
+    MILESTONE_STATE_ERROR: "মাইলস্টোনের এই অবস্থা পরিবর্তন অনুমোদিত নয়।",
+    RATE_AMBIGUOUS: "একই সেবা তারিখে ভিন্ন রেটের একাধিক রেট কার্ড রয়েছে — প্রথমে স্পষ্ট অগ্রাধিকার নির্ধারণ করুন।",
+    RATE_MISSING: "এই ভূমিকা ও সেবা তারিখে কোনো কার্যকর রেট কার্ড নেই; অনুমাননির্ভর মূল্যের পরিবর্তে বিলিং বন্ধ রাখা হয়েছে।",
     // people (HR & payroll)
     PERSON_DUPLICATE: "এই তথ্যের একটি ব্যক্তি রেকর্ড আগে থেকেই আছে।",
     WORKER_NOT_FOUND: "কর্মীকে পাওয়া যায়নি।",

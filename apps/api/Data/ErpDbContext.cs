@@ -173,6 +173,13 @@ public class ErpDbContext(DbContextOptions<ErpDbContext> options) : DbContext(op
     public DbSet<ProjectExpense> ProjectExpenses => Set<ProjectExpense>();
     public DbSet<ProjectCommitment> ProjectCommitments => Set<ProjectCommitment>();
     public DbSet<ProjectActual> ProjectActuals => Set<ProjectActual>();
+    public DbSet<ProjectMilestone> ProjectMilestones => Set<ProjectMilestone>();
+    public DbSet<ProjectBillingRequest> ProjectBillingRequests => Set<ProjectBillingRequest>();
+    public DbSet<ProjectRateCard> ProjectRateCards => Set<ProjectRateCard>();
+    public DbSet<TmBillingRun> TmBillingRuns => Set<TmBillingRun>();
+    public DbSet<TmChargeLine> TmChargeLines => Set<TmChargeLine>();
+    public DbSet<RevrecBatch> RevrecBatches => Set<RevrecBatch>();
+    public DbSet<ProjectCurrencyConversion> ProjectCurrencyConversions => Set<ProjectCurrencyConversion>();
     public DbSet<ProjectChangeRequest> ProjectChangeRequests => Set<ProjectChangeRequest>();
     public DbSet<ServiceCase> ServiceCases => Set<ServiceCase>();
     public DbSet<Employment> Employments => Set<Employment>();
@@ -2888,6 +2895,75 @@ public class ErpDbContext(DbContextOptions<ErpDbContext> options) : DbContext(op
             e.Property(x => x.Status).IsConcurrencyToken(); // double-decision race
             e.HasOne<Project>().WithMany().HasForeignKey(x => x.ProjectId).OnDelete(DeleteBehavior.Restrict);
         });
+
+        // --- P5: billing & revenue handoff (015/016/017/020) -------------------------------
+        mb.Entity<ProjectMilestone>(e =>
+        {
+            e.ToTable("project_milestones");
+            e.HasKey(x => x.Id);
+            e.HasIndex(x => new { x.TenantId, x.LegalEntityId, x.ProjectId, x.ContractVersion });
+            e.HasIndex(x => x.ProjectId);
+            e.Property(x => x.Status).IsConcurrencyToken(); // approval vs evidence-revocation race
+            e.HasOne<Project>().WithMany().HasForeignKey(x => x.ProjectId).OnDelete(DeleteBehavior.Restrict);
+        });
+
+        mb.Entity<ProjectBillingRequest>(e =>
+        {
+            e.ToTable("project_billing_requests");
+            e.HasKey(x => x.Id);
+            // 015 AC2 — at most one request per milestone × contract version
+            e.HasIndex(x => new { x.TenantId, x.LegalEntityId, x.MilestoneId, x.ContractVersion }).IsUnique();
+            e.HasIndex(x => x.ProjectId);
+            e.HasOne<Project>().WithMany().HasForeignKey(x => x.ProjectId).OnDelete(DeleteBehavior.Restrict);
+            e.HasOne<ProjectMilestone>().WithMany().HasForeignKey(x => x.MilestoneId).OnDelete(DeleteBehavior.Restrict);
+        });
+
+        mb.Entity<ProjectRateCard>(e =>
+        {
+            e.ToTable("project_rate_cards");
+            e.HasKey(x => x.Id);
+            e.HasIndex(x => new { x.TenantId, x.LegalEntityId, x.ProjectId, x.ContractVersion, x.Role });
+            e.HasIndex(x => x.ProjectId);
+            e.HasOne<Project>().WithMany().HasForeignKey(x => x.ProjectId).OnDelete(DeleteBehavior.Restrict);
+        });
+
+        mb.Entity<TmBillingRun>(e =>
+        {
+            e.ToTable("tm_billing_runs");
+            e.HasKey(x => x.Id);
+            e.HasIndex(x => new { x.TenantId, x.LegalEntityId, x.ProjectId });
+            e.HasOne<Project>().WithMany().HasForeignKey(x => x.ProjectId).OnDelete(DeleteBehavior.Restrict);
+        });
+
+        mb.Entity<TmChargeLine>(e =>
+        {
+            e.ToTable("tm_charge_lines");
+            e.HasKey(x => x.Id);
+            // a source time/expense row is chargeable at most once across runs
+            e.HasIndex(x => new { x.TenantId, x.LegalEntityId, x.ProjectId, x.SourceType, x.SourceId }).IsUnique();
+            e.HasIndex(x => x.ProjectId);
+            e.HasIndex(x => x.RunId);
+            e.HasOne<Project>().WithMany().HasForeignKey(x => x.ProjectId).OnDelete(DeleteBehavior.Restrict);
+            e.HasOne<TmBillingRun>().WithMany().HasForeignKey(x => x.RunId).OnDelete(DeleteBehavior.Restrict);
+        });
+
+        mb.Entity<RevrecBatch>(e =>
+        {
+            e.ToTable("revrec_batches");
+            e.HasKey(x => x.Id);
+            // 017 AC2 — the batch key is the idempotent replay handle
+            e.HasIndex(x => new { x.TenantId, x.LegalEntityId, x.ProjectId, x.BatchKey }).IsUnique();
+            e.HasOne<Project>().WithMany().HasForeignKey(x => x.ProjectId).OnDelete(DeleteBehavior.Restrict);
+        });
+
+        mb.Entity<ProjectCurrencyConversion>(e =>
+        {
+            e.ToTable("project_currency_conversions");
+            e.HasKey(x => x.Id);
+            e.HasIndex(x => new { x.TenantId, x.LegalEntityId, x.ProjectId });
+            e.HasIndex(x => x.RevaluationOfId);
+            e.HasOne<Project>().WithMany().HasForeignKey(x => x.ProjectId).OnDelete(DeleteBehavior.Restrict);
+        });
     }
 
     private static void ConfigureIdentity(ModelBuilder mb)
@@ -3023,7 +3099,12 @@ public class ErpDbContext(DbContextOptions<ErpDbContext> options) : DbContext(op
                      // assignments (pas), time entries (pte) and sheets (pts), expenses (pex),
                      // commitments (pcmt), actuals (pac), change requests (pcr) — no seeds,
                      // so all start at 1
-                     "pwg", "pbs", "pjbl", "pas", "pte", "pts", "pex", "pcmt", "pac", "pcr" })
+                     "pwg", "pbs", "pjbl", "pas", "pte", "pts", "pex", "pcmt", "pac", "pcr",
+                     // ASSETS-deep P5 (AddAssetsDeepP5): billing & revenue handoff — milestones
+                     // (pms), billing requests (pbr), rate cards (prc), T&M runs (tbr) and
+                     // charge lines (tcl — NOT tmc, taken by MFG counters), revrec batches
+                     // (rrb), currency conversions (pcc) — no seeds, so all start at 1
+                     "pms", "pbr", "prc", "tbr", "tcl", "rrb", "pcc" })
             mb.HasSequence<long>($"doc_{prefix}");
         mb.HasSequence<long>("doc_a", s => s.StartsAt(2));
         mb.HasSequence<long>("doc_fxr", s => s.StartsAt(3));

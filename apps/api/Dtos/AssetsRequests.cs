@@ -88,3 +88,19 @@ public record RejectChangeRequestRequest(string Rationale);
 
 public record ClosureWaiverRequest(string Reason, DateTimeOffset ExpiresAt);
 public record ReopenProjectRequest(string Reason);
+
+// --- P5: project billing & revenue handoff (015/016/017/020) -----------------------------------
+
+public record CreateMilestoneRequest(string ContractVersion, string Name, decimal? Amount,
+    decimal? Percentage, string? DueRule);
+public record MilestoneEvidenceRequest(string EvidenceType, string EvidenceRef, DateOnly EvidencedAt);
+public record RevokeMilestoneEvidenceRequest(string Reason);
+public record CreateRateCardRequest(string ContractVersion, string Role, decimal Rate, string Currency,
+    DateOnly EffectiveFrom, DateOnly? EffectiveTo, int? Precedence);
+public record CreateTmBillingRunRequest(string ContractVersion, DateOnly PeriodStart, DateOnly PeriodEnd,
+    decimal? CapAmount);
+public record CreateRevrecExportRequest(string BatchKey, string? ContractVersion,
+    DateOnly? PeriodStart, DateOnly? PeriodEnd);
+public record CreateCurrencyConversionRequest(DateOnly ConversionDate, decimal Amount,
+    string SourceCurrency, string TargetCurrency);
+public record RevalueCurrencyConversionRequest(DateOnly ConversionDate, string? Reason);

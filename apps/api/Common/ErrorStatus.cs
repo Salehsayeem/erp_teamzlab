@@ -38,6 +38,11 @@ public static class ErrorStatus
         // over-threshold expense without attachment or an authorized waiver (010 AC2) are
         // request gaps, not stored-state conflicts
         "BASELINE_REASON_REQUIRED" or "EXPENSE_EVIDENCE_REQUIRED" => 400,
+        // ASSETS-deep P5 — a milestone set whose percentages exceed the contract agreement rule
+        // (015 AC3) is a request-shape failure; a missing rate card blocks billing as missing
+        // reference data (016 AC1, the FX_RATE_MISSING precedent) — 404, never a silent default
+        "MILESTONE_PERCENTAGE_TOTAL_INVALID" => 400,
+        "RATE_MISSING" => 404,
         "FORBIDDEN" or "DELEGATION_SCOPE_DENIED" or "DISPOSITION_SOD_ERROR" => 403,
         _ when code.EndsWith("_NOT_FOUND", StringComparison.Ordinal) => 404,
         _ => 409,

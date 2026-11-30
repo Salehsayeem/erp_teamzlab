@@ -158,10 +158,12 @@ public record ProjectAssignment(string Id, string TenantId, string LegalEntityId
     string? WorkerId, string? RoleDemand, decimal CapacityPercent, DateOnly FromDate, DateOnly ToDate,
     string CreatedBy, DateTimeOffset CreatedAt);
 
-// Q-A4: ASSETS-owned project time capture consuming PEOPLE workers — payroll time untouched
+// Q-A4: ASSETS-owned project time capture consuming PEOPLE workers — payroll time untouched.
+// P5: the billable flag persists additively (P4 echoed it response-only) — the 016 run selects
+// billable approved lines; existing rows read false (exclude-nonbillable is the safe default).
 public record ProjectTimeEntry(string Id, string TenantId, string LegalEntityId, string ProjectId,
     string? TaskId, string WorkerId, DateOnly WorkDate, decimal EnteredHours, decimal? ApprovedHours,
-    string? TimesheetId, string CreatedBy, DateTimeOffset CreatedAt);
+    string? TimesheetId, bool Billable, string CreatedBy, DateTimeOffset CreatedAt);
 
 public enum TimesheetStatus { Draft, Submitted, Approved, Returned }
 
@@ -202,6 +204,67 @@ public record ProjectChangeRequest(string Id, string TenantId, string LegalEntit
     string Title, string? ScopeImpact, decimal BudgetImpact, DateOnly? RequestedEffectiveDate,
     DateOnly? EffectiveDate, ChangeRequestStatus Status, string? RejectionRationale,
     string ProposedBy, DateTimeOffset ProposedAt, string? ApprovedBy, DateTimeOffset? ApprovedAt,
+    string CreatedBy, DateTimeOffset CreatedAt);
+
+// --- P5: project billing & revenue handoff (ERP-ASSETS-015/016/017/020) ------------------------
+// Prefixes pms/pbr/prc/tbr/tcl/rrb/pcc are grep-verified free of the landed doc_ registry
+// (tcl NOT tmc — that one is taken by MFG counters). Q-A3: ASSETS prepares candidates only —
+// nothing here posts an invoice document or a journal (FINANCE/SALES own those).
+
+public enum MilestoneStatus { Pending, InvoiceEligible, EvidenceRevoked }
+
+// 015: billable milestone with contract reference, amount/percentage, acceptance evidence and
+// due rule. Invoice-eligibility requires evidence + a maker-checked approval; revocation never
+// deletes a released billing request — the row survives and the milestone flips to
+// EvidenceRevoked (the correction workflow rides audit, never deletion).
+public record ProjectMilestone(string Id, string TenantId, string LegalEntityId, string ProjectId,
+    string ContractVersion, string Name, decimal? Amount, decimal? Percentage, string DueRule,
+    MilestoneStatus Status, string? EvidenceType, string? EvidenceRef, DateOnly? EvidencedAt,
+    string? EvidenceRevokedBy, DateTimeOffset? EvidenceRevokedAt, string? EvidenceRevokedReason,
+    string? ApprovedBy, DateTimeOffset? ApprovedAt, string CreatedBy, DateTimeOffset CreatedAt);
+
+// 015 AC2: at most one request per milestone × contract version (unique index is the guard)
+public record ProjectBillingRequest(string Id, string TenantId, string LegalEntityId, string ProjectId,
+    string MilestoneId, string ContractVersion, decimal Amount, string Currency,
+    string RequestedBy, DateTimeOffset RequestedAt);
+
+// 016: effective-dated rate card; resolution by contract/role/service date with explicit
+// precedence — an ambiguity on a service date rejects resolution (fail-closed)
+public record ProjectRateCard(string Id, string TenantId, string LegalEntityId, string ProjectId,
+    string ContractVersion, string Role, decimal Rate, string Currency,
+    DateOnly EffectiveFrom, DateOnly? EffectiveTo, int Precedence,
+    string CreatedBy, DateTimeOffset CreatedAt);
+
+public enum ChargeSourceType { Time, Expense }
+
+// 016: T&M billing run header — cap applied over the contract period, balance reported
+public record TmBillingRun(string Id, string TenantId, string LegalEntityId, string ProjectId,
+    string ContractVersion, DateOnly PeriodStart, DateOnly PeriodEnd, decimal? CapAmount,
+    decimal AppliedAmount, decimal? CapBalance, string CreatedBy, DateTimeOffset CreatedAt);
+
+// 016 AC3: every charge line links its source time/expense + rate version; the unique source
+// index makes a source row chargeable at most once across runs
+public record TmChargeLine(string Id, string TenantId, string LegalEntityId, string ProjectId,
+    string RunId, ChargeSourceType SourceType, string SourceId, DateOnly ServiceDate,
+    string? RateCardId, decimal? Rate, decimal Quantity, decimal Amount, string Currency,
+    string CreatedBy, DateTimeOffset CreatedAt);
+
+// 017: revrec export batch — acknowledged events persist (JSON) so a replay yields the SAME
+// ids; exclusions persist with machine-readable reason codes. No accounting conclusion is
+// derived here — this is the interface payload, not a journal.
+public record RevrecBatch(string Id, string TenantId, string LegalEntityId, string ProjectId,
+    string BatchKey, string? ContractVersion, DateOnly? PeriodStart, DateOnly? PeriodEnd,
+    string EventsJson, string ExcludedJson, string CreatedBy, DateTimeOffset CreatedAt);
+
+public enum ConversionReason { Initial, Revaluation, Restatement }
+
+// 020: currency conversion lineage — source/target amounts + the FINANCE resolver's rate
+// reference/date; revaluation or restatement always writes a NEW linked record, never
+// overwrites the booked source conversion
+public record ProjectCurrencyConversion(string Id, string TenantId, string LegalEntityId, string ProjectId,
+    DateOnly ConversionDate, decimal SourceAmount, string SourceCurrency,
+    decimal TargetAmount, string TargetCurrency, string? RateRef, DateOnly? RateDate,
+    ConversionReason Reason, string? RevaluationOfId,
     string CreatedBy, DateTimeOffset CreatedAt);
 
 public enum CasePriority { Low, Medium, High }
