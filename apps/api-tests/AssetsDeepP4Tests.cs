@@ -109,6 +109,7 @@ public class AssetsDeepP4Tests : IClassFixture<TestApiFactory>
 
     private async Task SeedClosedPeriod(DateOnly date)
     {
+        await SeedPeriodCovering(date); // fail-closed calendars refuse to close a missing period
         var list = await GetAsync("/api/v1/fiscal-periods", Checker);
         var period = list.GetProperty("data").EnumerateArray().First(p =>
             DateOnly.Parse(p.GetProperty("startDate").GetString()!) <= date
@@ -397,10 +398,11 @@ public class AssetsDeepP4Tests : IClassFixture<TestApiFactory>
             accountingDate = Today, amount = 150m,
         }, Writer);
         Assert.Equal(HttpStatusCode.Created, pending.StatusCode);
-        Assert.Equal("Pending", (await Json(pending)).GetProperty("data").GetProperty("status").GetString());
+        var pendingBody = await Json(pending);
+        Assert.Equal("Pending", pendingBody.GetProperty("data").GetProperty("status").GetString());
         Assert.Equal(100m, LineField(await GetAsync($"/api/v1/projects/{approveProject}/budget-lines", Writer),
             "Travel", "available"));
-        var pendingId = Data(await Json(pending), "id");
+        var pendingId = pendingBody.GetProperty("data").GetProperty("id").GetString()!;
         // maker-checker: the proposer cannot approve the override
         var selfApproval = await PostAsync($"/api/v1/projects/{approveProject}/actuals/{pendingId}/approvals", new { }, Writer);
         Assert.Equal(HttpStatusCode.Conflict, selfApproval.StatusCode);
@@ -510,6 +512,7 @@ public class AssetsDeepP4Tests : IClassFixture<TestApiFactory>
         var (projectId, _) = await SeedBudgetLine("Materials", 5000m, "Block", pastMonth);
         var pastPeriod = $"{pastMonth:yyyy-MM}";
         var pastDate = new DateOnly(pastMonth.Year, pastMonth.Month, 15);
+        await SeedPeriodCovering(pastMonth); // the first posting lands while the month is OPEN
         await SeedPeriodCovering(Today);
 
         // 012 AC1: posting the same source event twice produces ONE actual
@@ -554,6 +557,14 @@ public class AssetsDeepP4Tests : IClassFixture<TestApiFactory>
         Assert.Equal("ACTUAL_STATE_ERROR", ErrCode(await Json(secondReversal)));
 
         // an open-period actual reverses dated in that same period
+        var monthStart = new DateOnly(Today.Year, Today.Month, 1);
+        var currentLine = await PostAsync($"/api/v1/projects/{projectId}/budget-lines", new
+        {
+            category = "Materials", periodId = $"{Today:yyyy-MM}",
+            periodStart = monthStart, periodEnd = monthStart.AddMonths(1).AddDays(-1),
+            amount = 2000m, overLimitPolicy = "Block",
+        }, Writer);
+        Assert.Equal(HttpStatusCode.Created, currentLine.StatusCode);
         var current = await PostAsync($"/api/v1/projects/{projectId}/actuals", new
         {
             sourceKey = $"SRC-{_run}-CUR", category = "Materials", periodId = $"{Today:yyyy-MM}",
@@ -634,8 +645,9 @@ public class AssetsDeepP4Tests : IClassFixture<TestApiFactory>
         var sheet = await PostAsync($"/api/v1/projects/{projectId}/timesheets",
             new { workerId = worker, periodStart = monthStart, periodEnd = monthEnd }, Writer);
         Assert.Equal(HttpStatusCode.Created, sheet.StatusCode);
-        var sheetId = Data(await Json(sheet), "id");
-        Assert.Equal("Draft", (await Json(sheet)).GetProperty("data").GetProperty("status").GetString());
+        var sheetBody = await Json(sheet);
+        var sheetId = sheetBody.GetProperty("data").GetProperty("id").GetString()!;
+        Assert.Equal("Draft", sheetBody.GetProperty("data").GetProperty("status").GetString());
 
         // one sheet per worker+period — a duplicate sheet is a conflict
         var dupSheet = await PostAsync($"/api/v1/projects/{projectId}/timesheets",
@@ -650,8 +662,9 @@ public class AssetsDeepP4Tests : IClassFixture<TestApiFactory>
         var submit = await PostAsync($"/api/v1/projects/{projectId}/timesheets/{sheetId}/submissions",
             new { entryIds = new[] { e1, e2 } }, Writer);
         Assert.Equal(HttpStatusCode.OK, submit.StatusCode);
-        Assert.Equal("Submitted", (await Json(submit)).GetProperty("data").GetProperty("status").GetString());
-        Assert.Equal(e1, (await Json(submit)).GetProperty("data").GetProperty("lineIds")[0].GetString());
+        var submitBody = await Json(submit);
+        Assert.Equal("Submitted", submitBody.GetProperty("data").GetProperty("status").GetString());
+        Assert.Equal(e1, submitBody.GetProperty("data").GetProperty("lineIds")[0].GetString());
 
         var frozen = await PostAsync($"/api/v1/projects/{projectId}/time-entries/{e1}/adjustments",
             new { hours = 9m }, Writer);
@@ -803,8 +816,9 @@ public class AssetsDeepP4Tests : IClassFixture<TestApiFactory>
         var cr = await PostAsync($"/api/v1/projects/{projectId}/change-requests",
             new { title = "Add lift shaft", budgetImpact = 400m, requestedEffectiveDate = Today }, Writer);
         Assert.Equal(HttpStatusCode.Created, cr.StatusCode);
-        var crId = Data(await Json(cr), "id");
-        Assert.Equal("Pending", (await Json(cr)).GetProperty("data").GetProperty("status").GetString());
+        var crBody = await Json(cr);
+        var crId = crBody.GetProperty("data").GetProperty("id").GetString()!;
+        Assert.Equal("Pending", crBody.GetProperty("data").GetProperty("status").GetString());
 
         // 014 AC1: pending requests are non-effective — plan values untouched
         var stillPending = (await GetAsync("/api/v1/projects", Writer)).GetProperty("data")
@@ -866,8 +880,9 @@ public class AssetsDeepP4Tests : IClassFixture<TestApiFactory>
         // 002 AC2: a guard-unmet transition names the allowed targets
         var illegal = await PostAsync($"/api/v1/projects/{projectId}/status", new { to = "Closed" }, Writer);
         Assert.Equal(HttpStatusCode.Conflict, illegal.StatusCode);
-        Assert.Equal("PROJECT_TRANSITION_INVALID", ErrCode(await Json(illegal)));
-        Assert.Contains("Active", (await Json(illegal)).GetProperty("error").GetProperty("message").GetString()!);
+        var illegalBody = await Json(illegal);
+        Assert.Equal("PROJECT_TRANSITION_INVALID", illegalBody.GetProperty("error").GetProperty("code").GetString());
+        Assert.Contains("Active", illegalBody.GetProperty("error").GetProperty("message").GetString()!);
 
         // planned projects take no cost capture (inactive-project reject, 008 AC1)
         var plannedTime = await PostAsync($"/api/v1/projects/{projectId}/time-entries",
@@ -904,6 +919,8 @@ public class AssetsDeepP4Tests : IClassFixture<TestApiFactory>
     }
 
     // ---- 019ext / sketch 27: closure waiver, expiry rerun, distinct reopen ------------------
+    // The project row carries the CURRENT waiver (full history in audit): a newer grant replaces
+    // the older one, so the expiry-rerun edge is proven on its own project.
 
     [Fact]
     public async Task Closure_Waiver_Expiry_Reruns_Gate_And_Reopen_Is_Distinct_Audited()
@@ -931,11 +948,7 @@ public class AssetsDeepP4Tests : IClassFixture<TestApiFactory>
         var waiverBody = (await Json(waiver)).GetProperty("data");
         Assert.Equal(Checker, waiverBody.GetProperty("grantedBy").GetString());
 
-        // an already-expired waiver reruns the gate at commit (019 edge) — it cannot authorize
-        var expired = await PostAsync($"/api/v1/projects/{projectId}/closure-waivers",
-            new { reason = "stale grant", expiresAt = DateTimeOffset.UtcNow.AddSeconds(-5) }, Checker);
-        Assert.Equal(HttpStatusCode.Created, expired.StatusCode);
-
+        // an unexpired waiver authorizes closing across the gate
         var closed = await PostAsync($"/api/v1/projects/{projectId}/closure", new { }, Checker);
         Assert.Equal(HttpStatusCode.OK, closed.StatusCode);
         Assert.Equal("Closed", (await Json(closed)).GetProperty("data").GetProperty("status").GetString());
@@ -955,6 +968,20 @@ public class AssetsDeepP4Tests : IClassFixture<TestApiFactory>
         // closure data survives the reopen
         Assert.True(reopenedBody.TryGetProperty("closedBy", out var closedBy) && closedBy.ValueKind == JsonValueKind.String);
         Assert.True(reopenedBody.TryGetProperty("closedAt", out _));
+
+        // 019 edge on a second project: an expired waiver reruns the gate at commit — closure
+        // then still demands current authorization (the gate list returns with the expiry note)
+        var expiredProject = await SeedProject();
+        await PostAsync($"/api/v1/projects/{expiredProject}/tasks",
+            new { name = $"Stale task {_run}", hoursEstimate = 5m }, Writer);
+        var expired = await PostAsync($"/api/v1/projects/{expiredProject}/closure-waivers",
+            new { reason = "stale grant", expiresAt = DateTimeOffset.UtcNow.AddSeconds(-5) }, Checker);
+        Assert.Equal(HttpStatusCode.Created, expired.StatusCode);
+        var expiredClose = await PostAsync($"/api/v1/projects/{expiredProject}/closure", new { }, Checker);
+        Assert.Equal(HttpStatusCode.Conflict, expiredClose.StatusCode);
+        var expiredBody = await Json(expiredClose);
+        Assert.Equal("PROJECT_CLOSE_ERROR", expiredBody.GetProperty("error").GetProperty("code").GetString());
+        Assert.Contains("expired", expiredBody.GetProperty("error").GetProperty("message").GetString());
     }
 
     // ---- 42 (P4 subset): maker-only authz sweep ---------------------------------------------

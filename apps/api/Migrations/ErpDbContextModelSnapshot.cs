@@ -16,7 +16,7 @@ partial class ErpDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261129194254_AddAssetsDeepP2";
+    public override string LastMigrationId => "20261130094850_AddAssetsDeepP4";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -194,11 +194,25 @@ partial class ErpDbContextModelSnapshot : ModelSnapshot
 
         modelBuilder.HasSequence("doc_org");
 
+        modelBuilder.HasSequence("doc_pac");
+
+        modelBuilder.HasSequence("doc_pas");
+
         modelBuilder.HasSequence("doc_pay");
 
         modelBuilder.HasSequence("doc_pbl");
 
+        modelBuilder.HasSequence("doc_pbs");
+
+        modelBuilder.HasSequence("doc_pcmt");
+
+        modelBuilder.HasSequence("doc_pcr");
+
         modelBuilder.HasSequence("doc_per");
+
+        modelBuilder.HasSequence("doc_pex");
+
+        modelBuilder.HasSequence("doc_pjbl");
 
         modelBuilder.HasSequence("doc_po");
 
@@ -213,6 +227,12 @@ partial class ErpDbContextModelSnapshot : ModelSnapshot
         modelBuilder.HasSequence("doc_prj");
 
         modelBuilder.HasSequence("doc_prn");
+
+        modelBuilder.HasSequence("doc_pte");
+
+        modelBuilder.HasSequence("doc_pts");
+
+        modelBuilder.HasSequence("doc_pwg");
 
         modelBuilder.HasSequence("doc_qa");
 
@@ -9528,6 +9548,26 @@ partial class ErpDbContextModelSnapshot : ModelSnapshot
                     .HasColumnType("numeric")
                     .HasColumnName("budget");
 
+                b.Property<DateTimeOffset?>("ClosedAt")
+                    .HasColumnType("timestamp with time zone")
+                    .HasColumnName("closed_at");
+
+                b.Property<string>("ClosedBy")
+                    .HasColumnType("text")
+                    .HasColumnName("closed_by");
+
+                b.Property<string>("ClosureWaiverBy")
+                    .HasColumnType("text")
+                    .HasColumnName("closure_waiver_by");
+
+                b.Property<DateTimeOffset?>("ClosureWaiverExpiresAt")
+                    .HasColumnType("timestamp with time zone")
+                    .HasColumnName("closure_waiver_expires_at");
+
+                b.Property<string>("ClosureWaiverReason")
+                    .HasColumnType("text")
+                    .HasColumnName("closure_waiver_reason");
+
                 b.Property<DateTimeOffset>("CreatedAt")
                     .HasColumnType("timestamp with time zone")
                     .HasColumnName("created_at");
@@ -9561,7 +9601,20 @@ partial class ErpDbContextModelSnapshot : ModelSnapshot
                     .HasColumnType("text")
                     .HasColumnName("name");
 
+                b.Property<string>("ReopenReason")
+                    .HasColumnType("text")
+                    .HasColumnName("reopen_reason");
+
+                b.Property<DateTimeOffset?>("ReopenedAt")
+                    .HasColumnType("timestamp with time zone")
+                    .HasColumnName("reopened_at");
+
+                b.Property<string>("ReopenedBy")
+                    .HasColumnType("text")
+                    .HasColumnName("reopened_by");
+
                 b.Property<int>("Status")
+                    .IsConcurrencyToken()
                     .HasColumnType("integer")
                     .HasColumnName("status");
 
@@ -9577,6 +9630,570 @@ partial class ErpDbContextModelSnapshot : ModelSnapshot
                 b.HasIndex("TenantId", "LegalEntityId");
 
                 b.ToTable("projects");
+            });
+
+        modelBuilder.Entity("Erp.Api.ProjectActual", b =>
+            {
+                b.Property<string>("Id")
+                    .HasColumnType("text")
+                    .HasColumnName("id");
+
+                b.Property<DateOnly>("AccountingDate")
+                    .HasColumnType("date")
+                    .HasColumnName("accounting_date");
+
+                b.Property<decimal>("Amount")
+                    .HasColumnType("numeric")
+                    .HasColumnName("amount");
+
+                b.Property<string>("Category")
+                    .IsRequired()
+                    .HasColumnType("text")
+                    .HasColumnName("category");
+
+                b.Property<DateTimeOffset>("CreatedAt")
+                    .HasColumnType("timestamp with time zone")
+                    .HasColumnName("created_at");
+
+                b.Property<string>("CreatedBy")
+                    .IsRequired()
+                    .HasColumnType("text")
+                    .HasColumnName("created_by");
+
+                b.Property<string>("LegalEntityId")
+                    .IsRequired()
+                    .HasColumnType("text")
+                    .HasColumnName("legal_entity_id");
+
+                b.Property<string>("PeriodId")
+                    .IsRequired()
+                    .HasColumnType("text")
+                    .HasColumnName("period_id");
+
+                b.Property<string>("ProjectId")
+                    .IsRequired()
+                    .HasColumnType("text")
+                    .HasColumnName("project_id");
+
+                b.Property<string>("ReversalOfId")
+                    .HasColumnType("text")
+                    .HasColumnName("reversal_of_id");
+
+                b.Property<string>("SourceKey")
+                    .IsRequired()
+                    .HasColumnType("text")
+                    .HasColumnName("source_key");
+
+                b.Property<int>("Status")
+                    .IsConcurrencyToken()
+                    .HasColumnType("integer")
+                    .HasColumnName("status");
+
+                b.Property<string>("TenantId")
+                    .IsRequired()
+                    .HasColumnType("text")
+                    .HasColumnName("tenant_id");
+
+                b.HasKey("Id");
+
+                b.HasIndex("ProjectId");
+
+                b.HasIndex("ReversalOfId");
+
+                b.HasIndex("TenantId", "LegalEntityId", "ProjectId", "SourceKey")
+                    .IsUnique();
+
+                b.ToTable("project_actuals");
+            });
+
+        modelBuilder.Entity("Erp.Api.ProjectAssignment", b =>
+            {
+                b.Property<string>("Id")
+                    .HasColumnType("text")
+                    .HasColumnName("id");
+
+                b.Property<decimal>("CapacityPercent")
+                    .HasColumnType("numeric")
+                    .HasColumnName("capacity_percent");
+
+                b.Property<DateTimeOffset>("CreatedAt")
+                    .HasColumnType("timestamp with time zone")
+                    .HasColumnName("created_at");
+
+                b.Property<string>("CreatedBy")
+                    .IsRequired()
+                    .HasColumnType("text")
+                    .HasColumnName("created_by");
+
+                b.Property<DateOnly>("FromDate")
+                    .HasColumnType("date")
+                    .HasColumnName("from_date");
+
+                b.Property<string>("LegalEntityId")
+                    .IsRequired()
+                    .HasColumnType("text")
+                    .HasColumnName("legal_entity_id");
+
+                b.Property<string>("ProjectId")
+                    .IsRequired()
+                    .HasColumnType("text")
+                    .HasColumnName("project_id");
+
+                b.Property<string>("RoleDemand")
+                    .HasColumnType("text")
+                    .HasColumnName("role_demand");
+
+                b.Property<string>("TenantId")
+                    .IsRequired()
+                    .HasColumnType("text")
+                    .HasColumnName("tenant_id");
+
+                b.Property<DateOnly>("ToDate")
+                    .HasColumnType("date")
+                    .HasColumnName("to_date");
+
+                b.Property<string>("WorkerId")
+                    .HasColumnType("text")
+                    .HasColumnName("worker_id");
+
+                b.HasKey("Id");
+
+                b.HasIndex("ProjectId");
+
+                b.HasIndex("WorkerId");
+
+                b.HasIndex("TenantId", "LegalEntityId");
+
+                b.ToTable("project_assignments");
+            });
+
+        modelBuilder.Entity("Erp.Api.ProjectBaseline", b =>
+            {
+                b.Property<string>("Id")
+                    .HasColumnType("text")
+                    .HasColumnName("id");
+
+                b.Property<DateTimeOffset?>("ApprovedAt")
+                    .HasColumnType("timestamp with time zone")
+                    .HasColumnName("approved_at");
+
+                b.Property<string>("ApprovedBy")
+                    .HasColumnType("text")
+                    .HasColumnName("approved_by");
+
+                b.Property<decimal>("BudgetAmount")
+                    .HasColumnType("numeric")
+                    .HasColumnName("budget_amount");
+
+                b.Property<DateTimeOffset>("CreatedAt")
+                    .HasColumnType("timestamp with time zone")
+                    .HasColumnName("created_at");
+
+                b.Property<string>("CreatedBy")
+                    .IsRequired()
+                    .HasColumnType("text")
+                    .HasColumnName("created_by");
+
+                b.Property<DateOnly>("EffectiveDate")
+                    .HasColumnType("date")
+                    .HasColumnName("effective_date");
+
+                b.Property<DateOnly?>("FinishDate")
+                    .HasColumnType("date")
+                    .HasColumnName("finish_date");
+
+                b.Property<string>("LegalEntityId")
+                    .IsRequired()
+                    .HasColumnType("text")
+                    .HasColumnName("legal_entity_id");
+
+                b.Property<string>("ProjectId")
+                    .IsRequired()
+                    .HasColumnType("text")
+                    .HasColumnName("project_id");
+
+                b.Property<DateTimeOffset>("ProposedAt")
+                    .HasColumnType("timestamp with time zone")
+                    .HasColumnName("proposed_at");
+
+                b.Property<string>("ProposedBy")
+                    .IsRequired()
+                    .HasColumnType("text")
+                    .HasColumnName("proposed_by");
+
+                b.Property<string>("ScopeNote")
+                    .HasColumnType("text")
+                    .HasColumnName("scope_note");
+
+                b.Property<int>("Status")
+                    .IsConcurrencyToken()
+                    .HasColumnType("integer")
+                    .HasColumnName("status");
+
+                b.Property<string>("TenantId")
+                    .IsRequired()
+                    .HasColumnType("text")
+                    .HasColumnName("tenant_id");
+
+                b.Property<int>("Version")
+                    .HasColumnType("integer")
+                    .HasColumnName("version");
+
+                b.HasKey("Id");
+
+                b.HasIndex("ProjectId");
+
+                b.HasIndex("TenantId", "LegalEntityId", "ProjectId", "Version")
+                    .IsUnique();
+
+                b.ToTable("project_baselines");
+            });
+
+        modelBuilder.Entity("Erp.Api.ProjectBudgetLine", b =>
+            {
+                b.Property<string>("Id")
+                    .HasColumnType("text")
+                    .HasColumnName("id");
+
+                b.Property<decimal>("Amount")
+                    .HasColumnType("numeric")
+                    .HasColumnName("amount");
+
+                b.Property<string>("Category")
+                    .IsRequired()
+                    .HasColumnType("text")
+                    .HasColumnName("category");
+
+                b.Property<decimal>("ConsumedActuals")
+                    .IsConcurrencyToken()
+                    .HasColumnType("numeric")
+                    .HasColumnName("consumed_actuals");
+
+                b.Property<decimal>("ConsumedCommitments")
+                    .IsConcurrencyToken()
+                    .HasColumnType("numeric")
+                    .HasColumnName("consumed_commitments");
+
+                b.Property<DateTimeOffset>("CreatedAt")
+                    .HasColumnType("timestamp with time zone")
+                    .HasColumnName("created_at");
+
+                b.Property<string>("CreatedBy")
+                    .IsRequired()
+                    .HasColumnType("text")
+                    .HasColumnName("created_by");
+
+                b.Property<string>("Currency")
+                    .IsRequired()
+                    .HasColumnType("text")
+                    .HasColumnName("currency");
+
+                b.Property<string>("LegalEntityId")
+                    .IsRequired()
+                    .HasColumnType("text")
+                    .HasColumnName("legal_entity_id");
+
+                b.Property<int>("OverLimitPolicy")
+                    .HasColumnType("integer")
+                    .HasColumnName("over_limit_policy");
+
+                b.Property<DateOnly>("PeriodEnd")
+                    .HasColumnType("date")
+                    .HasColumnName("period_end");
+
+                b.Property<string>("PeriodId")
+                    .IsRequired()
+                    .HasColumnType("text")
+                    .HasColumnName("period_id");
+
+                b.Property<DateOnly>("PeriodStart")
+                    .HasColumnType("date")
+                    .HasColumnName("period_start");
+
+                b.Property<string>("ProjectId")
+                    .IsRequired()
+                    .HasColumnType("text")
+                    .HasColumnName("project_id");
+
+                b.Property<string>("TenantId")
+                    .IsRequired()
+                    .HasColumnType("text")
+                    .HasColumnName("tenant_id");
+
+                b.HasKey("Id");
+
+                b.HasIndex("ProjectId");
+
+                b.HasIndex("TenantId", "LegalEntityId", "ProjectId", "Category", "PeriodId")
+                    .IsUnique();
+
+                b.ToTable("project_budget_lines");
+            });
+
+        modelBuilder.Entity("Erp.Api.ProjectChangeRequest", b =>
+            {
+                b.Property<string>("Id")
+                    .HasColumnType("text")
+                    .HasColumnName("id");
+
+                b.Property<DateTimeOffset?>("ApprovedAt")
+                    .HasColumnType("timestamp with time zone")
+                    .HasColumnName("approved_at");
+
+                b.Property<string>("ApprovedBy")
+                    .HasColumnType("text")
+                    .HasColumnName("approved_by");
+
+                b.Property<decimal>("BudgetImpact")
+                    .HasColumnType("numeric")
+                    .HasColumnName("budget_impact");
+
+                b.Property<DateTimeOffset>("CreatedAt")
+                    .HasColumnType("timestamp with time zone")
+                    .HasColumnName("created_at");
+
+                b.Property<string>("CreatedBy")
+                    .IsRequired()
+                    .HasColumnType("text")
+                    .HasColumnName("created_by");
+
+                b.Property<DateOnly?>("EffectiveDate")
+                    .HasColumnType("date")
+                    .HasColumnName("effective_date");
+
+                b.Property<string>("LegalEntityId")
+                    .IsRequired()
+                    .HasColumnType("text")
+                    .HasColumnName("legal_entity_id");
+
+                b.Property<string>("ProjectId")
+                    .IsRequired()
+                    .HasColumnType("text")
+                    .HasColumnName("project_id");
+
+                b.Property<DateTimeOffset>("ProposedAt")
+                    .HasColumnType("timestamp with time zone")
+                    .HasColumnName("proposed_at");
+
+                b.Property<string>("ProposedBy")
+                    .IsRequired()
+                    .HasColumnType("text")
+                    .HasColumnName("proposed_by");
+
+                b.Property<string>("RejectionRationale")
+                    .HasColumnType("text")
+                    .HasColumnName("rejection_rationale");
+
+                b.Property<DateOnly?>("RequestedEffectiveDate")
+                    .HasColumnType("date")
+                    .HasColumnName("requested_effective_date");
+
+                b.Property<string>("ScopeImpact")
+                    .HasColumnType("text")
+                    .HasColumnName("scope_impact");
+
+                b.Property<int>("Status")
+                    .IsConcurrencyToken()
+                    .HasColumnType("integer")
+                    .HasColumnName("status");
+
+                b.Property<string>("TenantId")
+                    .IsRequired()
+                    .HasColumnType("text")
+                    .HasColumnName("tenant_id");
+
+                b.Property<string>("Title")
+                    .IsRequired()
+                    .HasColumnType("text")
+                    .HasColumnName("title");
+
+                b.HasKey("Id");
+
+                b.HasIndex("ProjectId");
+
+                b.HasIndex("TenantId", "LegalEntityId");
+
+                b.ToTable("project_change_requests");
+            });
+
+        modelBuilder.Entity("Erp.Api.ProjectCommitment", b =>
+            {
+                b.Property<string>("Id")
+                    .HasColumnType("text")
+                    .HasColumnName("id");
+
+                b.Property<string>("Category")
+                    .IsRequired()
+                    .HasColumnType("text")
+                    .HasColumnName("category");
+
+                b.Property<DateTimeOffset>("CreatedAt")
+                    .HasColumnType("timestamp with time zone")
+                    .HasColumnName("created_at");
+
+                b.Property<string>("CreatedBy")
+                    .IsRequired()
+                    .HasColumnType("text")
+                    .HasColumnName("created_by");
+
+                b.Property<string>("LegalEntityId")
+                    .IsRequired()
+                    .HasColumnType("text")
+                    .HasColumnName("legal_entity_id");
+
+                b.Property<decimal>("OpenAmount")
+                    .IsConcurrencyToken()
+                    .HasColumnType("numeric")
+                    .HasColumnName("open_amount");
+
+                b.Property<string>("PeriodId")
+                    .IsRequired()
+                    .HasColumnType("text")
+                    .HasColumnName("period_id");
+
+                b.Property<decimal>("PriorAmount")
+                    .HasColumnType("numeric")
+                    .HasColumnName("prior_amount");
+
+                b.Property<int>("PriorVersion")
+                    .HasColumnType("integer")
+                    .HasColumnName("prior_version");
+
+                b.Property<string>("ProjectId")
+                    .IsRequired()
+                    .HasColumnType("text")
+                    .HasColumnName("project_id");
+
+                b.Property<string>("SourceSystemId")
+                    .IsRequired()
+                    .HasColumnType("text")
+                    .HasColumnName("source_system_id");
+
+                b.Property<string>("SourceType")
+                    .IsRequired()
+                    .HasColumnType("text")
+                    .HasColumnName("source_type");
+
+                b.Property<int>("SourceVersion")
+                    .HasColumnType("integer")
+                    .HasColumnName("source_version");
+
+                b.Property<int>("Status")
+                    .IsConcurrencyToken()
+                    .HasColumnType("integer")
+                    .HasColumnName("status");
+
+                b.Property<string>("TenantId")
+                    .IsRequired()
+                    .HasColumnType("text")
+                    .HasColumnName("tenant_id");
+
+                b.HasKey("Id");
+
+                b.HasIndex("ProjectId");
+
+                b.HasIndex("TenantId", "LegalEntityId", "ProjectId", "SourceSystemId", "SourceVersion")
+                    .IsUnique();
+
+                b.ToTable("project_commitments");
+            });
+
+        modelBuilder.Entity("Erp.Api.ProjectExpense", b =>
+            {
+                b.Property<string>("Id")
+                    .HasColumnType("text")
+                    .HasColumnName("id");
+
+                b.Property<string>("AttachmentRef")
+                    .HasColumnType("text")
+                    .HasColumnName("attachment_ref");
+
+                b.Property<bool>("Billable")
+                    .HasColumnType("boolean")
+                    .HasColumnName("billable");
+
+                b.Property<string>("Category")
+                    .IsRequired()
+                    .HasColumnType("text")
+                    .HasColumnName("category");
+
+                b.Property<DateTimeOffset>("CreatedAt")
+                    .HasColumnType("timestamp with time zone")
+                    .HasColumnName("created_at");
+
+                b.Property<string>("CreatedBy")
+                    .IsRequired()
+                    .HasColumnType("text")
+                    .HasColumnName("created_by");
+
+                b.Property<string>("Currency")
+                    .IsRequired()
+                    .HasColumnType("text")
+                    .HasColumnName("currency");
+
+                b.Property<DateOnly>("ExpenseDate")
+                    .HasColumnType("date")
+                    .HasColumnName("expense_date");
+
+                b.Property<decimal>("FunctionalAmount")
+                    .HasColumnType("numeric")
+                    .HasColumnName("functional_amount");
+
+                b.Property<string>("FunctionalCurrency")
+                    .IsRequired()
+                    .HasColumnType("text")
+                    .HasColumnName("functional_currency");
+
+                b.Property<DateOnly?>("FxRateDate")
+                    .HasColumnType("date")
+                    .HasColumnName("fx_rate_date");
+
+                b.Property<string>("FxRateRef")
+                    .HasColumnType("text")
+                    .HasColumnName("fx_rate_ref");
+
+                b.Property<string>("LegalEntityId")
+                    .IsRequired()
+                    .HasColumnType("text")
+                    .HasColumnName("legal_entity_id");
+
+                b.Property<decimal>("OriginalAmount")
+                    .HasColumnType("numeric")
+                    .HasColumnName("original_amount");
+
+                b.Property<string>("ProjectId")
+                    .IsRequired()
+                    .HasColumnType("text")
+                    .HasColumnName("project_id");
+
+                b.Property<bool>("Reimbursable")
+                    .HasColumnType("boolean")
+                    .HasColumnName("reimbursable");
+
+                b.Property<string>("TenantId")
+                    .IsRequired()
+                    .HasColumnType("text")
+                    .HasColumnName("tenant_id");
+
+                b.Property<DateTimeOffset?>("WaivedAt")
+                    .HasColumnType("timestamp with time zone")
+                    .HasColumnName("waived_at");
+
+                b.Property<string>("WaivedBy")
+                    .HasColumnType("text")
+                    .HasColumnName("waived_by");
+
+                b.Property<string>("WaiverReason")
+                    .HasColumnType("text")
+                    .HasColumnName("waiver_reason");
+
+                b.HasKey("Id");
+
+                b.HasIndex("ProjectId");
+
+                b.HasIndex("TenantId", "LegalEntityId");
+
+                b.ToTable("project_expenses");
             });
 
         modelBuilder.Entity("Erp.Api.ProjectTask", b =>
@@ -9617,13 +10234,233 @@ partial class ErpDbContextModelSnapshot : ModelSnapshot
                     .HasColumnType("text")
                     .HasColumnName("tenant_id");
 
+                b.Property<string>("WbsGroupId")
+                    .HasColumnType("text")
+                    .HasColumnName("wbs_group_id");
+
                 b.HasKey("Id");
 
                 b.HasIndex("ProjectId");
 
+                b.HasIndex("WbsGroupId");
+
                 b.HasIndex("TenantId", "LegalEntityId");
 
                 b.ToTable("project_tasks");
+            });
+
+        modelBuilder.Entity("Erp.Api.ProjectTimeEntry", b =>
+            {
+                b.Property<string>("Id")
+                    .HasColumnType("text")
+                    .HasColumnName("id");
+
+                b.Property<decimal?>("ApprovedHours")
+                    .HasColumnType("numeric")
+                    .HasColumnName("approved_hours");
+
+                b.Property<DateTimeOffset>("CreatedAt")
+                    .HasColumnType("timestamp with time zone")
+                    .HasColumnName("created_at");
+
+                b.Property<string>("CreatedBy")
+                    .IsRequired()
+                    .HasColumnType("text")
+                    .HasColumnName("created_by");
+
+                b.Property<decimal>("EnteredHours")
+                    .HasColumnType("numeric")
+                    .HasColumnName("entered_hours");
+
+                b.Property<string>("LegalEntityId")
+                    .IsRequired()
+                    .HasColumnType("text")
+                    .HasColumnName("legal_entity_id");
+
+                b.Property<string>("ProjectId")
+                    .IsRequired()
+                    .HasColumnType("text")
+                    .HasColumnName("project_id");
+
+                b.Property<string>("TaskId")
+                    .HasColumnType("text")
+                    .HasColumnName("task_id");
+
+                b.Property<string>("TenantId")
+                    .IsRequired()
+                    .HasColumnType("text")
+                    .HasColumnName("tenant_id");
+
+                b.Property<string>("TimesheetId")
+                    .HasColumnType("text")
+                    .HasColumnName("timesheet_id");
+
+                b.Property<DateOnly>("WorkDate")
+                    .HasColumnType("date")
+                    .HasColumnName("work_date");
+
+                b.Property<string>("WorkerId")
+                    .IsRequired()
+                    .HasColumnType("text")
+                    .HasColumnName("worker_id");
+
+                b.HasKey("Id");
+
+                b.HasIndex("ProjectId");
+
+                b.HasIndex("TimesheetId");
+
+                b.HasIndex("WorkerId");
+
+                b.HasIndex("TenantId", "LegalEntityId");
+
+                b.ToTable("project_time_entries");
+            });
+
+        modelBuilder.Entity("Erp.Api.ProjectTimesheet", b =>
+            {
+                b.Property<string>("Id")
+                    .HasColumnType("text")
+                    .HasColumnName("id");
+
+                b.Property<DateTimeOffset?>("ApprovedAt")
+                    .HasColumnType("timestamp with time zone")
+                    .HasColumnName("approved_at");
+
+                b.Property<string>("ApprovedBy")
+                    .HasColumnType("text")
+                    .HasColumnName("approved_by");
+
+                b.Property<DateTimeOffset>("CreatedAt")
+                    .HasColumnType("timestamp with time zone")
+                    .HasColumnName("created_at");
+
+                b.Property<string>("CreatedBy")
+                    .IsRequired()
+                    .HasColumnType("text")
+                    .HasColumnName("created_by");
+
+                b.Property<string>("LegalEntityId")
+                    .IsRequired()
+                    .HasColumnType("text")
+                    .HasColumnName("legal_entity_id");
+
+                b.Property<DateOnly>("PeriodEnd")
+                    .HasColumnType("date")
+                    .HasColumnName("period_end");
+
+                b.Property<DateOnly>("PeriodStart")
+                    .HasColumnType("date")
+                    .HasColumnName("period_start");
+
+                b.Property<string>("ProjectId")
+                    .IsRequired()
+                    .HasColumnType("text")
+                    .HasColumnName("project_id");
+
+                b.Property<string>("ReturnReason")
+                    .HasColumnType("text")
+                    .HasColumnName("return_reason");
+
+                b.Property<DateTimeOffset?>("ReturnedAt")
+                    .HasColumnType("timestamp with time zone")
+                    .HasColumnName("returned_at");
+
+                b.Property<string>("ReturnedBy")
+                    .HasColumnType("text")
+                    .HasColumnName("returned_by");
+
+                b.Property<int>("Status")
+                    .IsConcurrencyToken()
+                    .HasColumnType("integer")
+                    .HasColumnName("status");
+
+                b.Property<DateTimeOffset?>("SubmittedAt")
+                    .HasColumnType("timestamp with time zone")
+                    .HasColumnName("submitted_at");
+
+                b.Property<string>("SubmittedBy")
+                    .HasColumnType("text")
+                    .HasColumnName("submitted_by");
+
+                b.Property<string>("TenantId")
+                    .IsRequired()
+                    .HasColumnType("text")
+                    .HasColumnName("tenant_id");
+
+                b.Property<string>("WorkerId")
+                    .IsRequired()
+                    .HasColumnType("text")
+                    .HasColumnName("worker_id");
+
+                b.HasKey("Id");
+
+                b.HasIndex("ProjectId");
+
+                b.HasIndex("WorkerId");
+
+                b.HasIndex("TenantId", "LegalEntityId", "ProjectId", "WorkerId", "PeriodStart")
+                    .IsUnique();
+
+                b.ToTable("project_timesheets");
+            });
+
+        modelBuilder.Entity("Erp.Api.ProjectWbsGroup", b =>
+            {
+                b.Property<string>("Id")
+                    .HasColumnType("text")
+                    .HasColumnName("id");
+
+                b.Property<decimal>("BudgetAmount")
+                    .HasColumnType("numeric")
+                    .HasColumnName("budget_amount");
+
+                b.Property<string>("Code")
+                    .IsRequired()
+                    .HasColumnType("text")
+                    .HasColumnName("code");
+
+                b.Property<DateTimeOffset>("CreatedAt")
+                    .HasColumnType("timestamp with time zone")
+                    .HasColumnName("created_at");
+
+                b.Property<string>("CreatedBy")
+                    .IsRequired()
+                    .HasColumnType("text")
+                    .HasColumnName("created_by");
+
+                b.Property<string>("LegalEntityId")
+                    .IsRequired()
+                    .HasColumnType("text")
+                    .HasColumnName("legal_entity_id");
+
+                b.Property<string>("Name")
+                    .IsRequired()
+                    .HasColumnType("text")
+                    .HasColumnName("name");
+
+                b.Property<string>("ProjectId")
+                    .IsRequired()
+                    .HasColumnType("text")
+                    .HasColumnName("project_id");
+
+                b.Property<int>("Status")
+                    .HasColumnType("integer")
+                    .HasColumnName("status");
+
+                b.Property<string>("TenantId")
+                    .IsRequired()
+                    .HasColumnType("text")
+                    .HasColumnName("tenant_id");
+
+                b.HasKey("Id");
+
+                b.HasIndex("ProjectId");
+
+                b.HasIndex("TenantId", "LegalEntityId", "ProjectId", "Code")
+                    .IsUnique();
+
+                b.ToTable("project_wbs_groups");
             });
 
         modelBuilder.Entity("Erp.Api.PurchaseOrder", b =>
@@ -17176,7 +18013,124 @@ partial class ErpDbContextModelSnapshot : ModelSnapshot
                     .OnDelete(DeleteBehavior.Restrict);
             });
 
+        modelBuilder.Entity("Erp.Api.ProjectActual", b =>
+            {
+                b.HasOne("Erp.Api.Project", null)
+                    .WithMany()
+                    .HasForeignKey("ProjectId")
+                    .OnDelete(DeleteBehavior.Restrict)
+                    .IsRequired();
+            });
+
+        modelBuilder.Entity("Erp.Api.ProjectAssignment", b =>
+            {
+                b.HasOne("Erp.Api.Project", null)
+                    .WithMany()
+                    .HasForeignKey("ProjectId")
+                    .OnDelete(DeleteBehavior.Restrict)
+                    .IsRequired();
+
+                b.HasOne("Erp.Api.Employment", null)
+                    .WithMany()
+                    .HasForeignKey("WorkerId")
+                    .OnDelete(DeleteBehavior.Restrict);
+            });
+
+        modelBuilder.Entity("Erp.Api.ProjectBaseline", b =>
+            {
+                b.HasOne("Erp.Api.Project", null)
+                    .WithMany()
+                    .HasForeignKey("ProjectId")
+                    .OnDelete(DeleteBehavior.Restrict)
+                    .IsRequired();
+            });
+
+        modelBuilder.Entity("Erp.Api.ProjectBudgetLine", b =>
+            {
+                b.HasOne("Erp.Api.Project", null)
+                    .WithMany()
+                    .HasForeignKey("ProjectId")
+                    .OnDelete(DeleteBehavior.Restrict)
+                    .IsRequired();
+            });
+
+        modelBuilder.Entity("Erp.Api.ProjectChangeRequest", b =>
+            {
+                b.HasOne("Erp.Api.Project", null)
+                    .WithMany()
+                    .HasForeignKey("ProjectId")
+                    .OnDelete(DeleteBehavior.Restrict)
+                    .IsRequired();
+            });
+
+        modelBuilder.Entity("Erp.Api.ProjectCommitment", b =>
+            {
+                b.HasOne("Erp.Api.Project", null)
+                    .WithMany()
+                    .HasForeignKey("ProjectId")
+                    .OnDelete(DeleteBehavior.Restrict)
+                    .IsRequired();
+            });
+
+        modelBuilder.Entity("Erp.Api.ProjectExpense", b =>
+            {
+                b.HasOne("Erp.Api.Project", null)
+                    .WithMany()
+                    .HasForeignKey("ProjectId")
+                    .OnDelete(DeleteBehavior.Restrict)
+                    .IsRequired();
+            });
+
         modelBuilder.Entity("Erp.Api.ProjectTask", b =>
+            {
+                b.HasOne("Erp.Api.Project", null)
+                    .WithMany()
+                    .HasForeignKey("ProjectId")
+                    .OnDelete(DeleteBehavior.Restrict)
+                    .IsRequired();
+
+                b.HasOne("Erp.Api.ProjectWbsGroup", null)
+                    .WithMany()
+                    .HasForeignKey("WbsGroupId")
+                    .OnDelete(DeleteBehavior.Restrict);
+            });
+
+        modelBuilder.Entity("Erp.Api.ProjectTimeEntry", b =>
+            {
+                b.HasOne("Erp.Api.Project", null)
+                    .WithMany()
+                    .HasForeignKey("ProjectId")
+                    .OnDelete(DeleteBehavior.Restrict)
+                    .IsRequired();
+
+                b.HasOne("Erp.Api.ProjectTimesheet", null)
+                    .WithMany()
+                    .HasForeignKey("TimesheetId")
+                    .OnDelete(DeleteBehavior.Restrict);
+
+                b.HasOne("Erp.Api.Employment", null)
+                    .WithMany()
+                    .HasForeignKey("WorkerId")
+                    .OnDelete(DeleteBehavior.Restrict)
+                    .IsRequired();
+            });
+
+        modelBuilder.Entity("Erp.Api.ProjectTimesheet", b =>
+            {
+                b.HasOne("Erp.Api.Project", null)
+                    .WithMany()
+                    .HasForeignKey("ProjectId")
+                    .OnDelete(DeleteBehavior.Restrict)
+                    .IsRequired();
+
+                b.HasOne("Erp.Api.Employment", null)
+                    .WithMany()
+                    .HasForeignKey("WorkerId")
+                    .OnDelete(DeleteBehavior.Restrict)
+                    .IsRequired();
+            });
+
+        modelBuilder.Entity("Erp.Api.ProjectWbsGroup", b =>
             {
                 b.HasOne("Erp.Api.Project", null)
                     .WithMany()

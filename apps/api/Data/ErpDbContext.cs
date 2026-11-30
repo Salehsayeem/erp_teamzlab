@@ -163,6 +163,17 @@ public class ErpDbContext(DbContextOptions<ErpDbContext> options) : DbContext(op
     public DbSet<AssetTimelineLink> TimelineLinks => Set<AssetTimelineLink>();
     public DbSet<Project> Projects => Set<Project>();
     public DbSet<ProjectTask> ProjectTasks => Set<ProjectTask>();
+    // ASSETS-deep P4 — project cost control (prefixes pwg/pbs/pjbl/pas/pte/pts/pex/pcmt/pac/pcr)
+    public DbSet<ProjectWbsGroup> ProjectWbsGroups => Set<ProjectWbsGroup>();
+    public DbSet<ProjectBaseline> ProjectBaselines => Set<ProjectBaseline>();
+    public DbSet<ProjectBudgetLine> ProjectBudgetLines => Set<ProjectBudgetLine>();
+    public DbSet<ProjectAssignment> ProjectAssignments => Set<ProjectAssignment>();
+    public DbSet<ProjectTimeEntry> ProjectTimeEntries => Set<ProjectTimeEntry>();
+    public DbSet<ProjectTimesheet> ProjectTimesheets => Set<ProjectTimesheet>();
+    public DbSet<ProjectExpense> ProjectExpenses => Set<ProjectExpense>();
+    public DbSet<ProjectCommitment> ProjectCommitments => Set<ProjectCommitment>();
+    public DbSet<ProjectActual> ProjectActuals => Set<ProjectActual>();
+    public DbSet<ProjectChangeRequest> ProjectChangeRequests => Set<ProjectChangeRequest>();
     public DbSet<ServiceCase> ServiceCases => Set<ServiceCase>();
     public DbSet<Employment> Employments => Set<Employment>();
     public DbSet<CompensationEvent> CompensationEvents => Set<CompensationEvent>();
@@ -2735,6 +2746,9 @@ public class ErpDbContext(DbContextOptions<ErpDbContext> options) : DbContext(op
             e.HasKey(x => x.Id);
             e.HasIndex(x => new { x.TenantId, x.LegalEntityId });
             e.HasIndex(x => x.ManagerId);
+            // P4: status flips (transitions/closure/waiver-adjacent close) carry the token so a
+            // double close/reopen race commits once — the loser's UPDATE matches zero rows
+            e.Property(x => x.Status).IsConcurrencyToken();
         });
 
         mb.Entity<ProjectTask>(e =>
@@ -2744,6 +2758,9 @@ public class ErpDbContext(DbContextOptions<ErpDbContext> options) : DbContext(op
             e.HasIndex(x => new { x.TenantId, x.LegalEntityId });
             e.HasIndex(x => x.ProjectId);
             e.HasOne<Project>().WithMany().HasForeignKey(x => x.ProjectId).OnDelete(DeleteBehavior.Restrict);
+            // P4 003ext: single-level WBS classification (additive nullable column)
+            e.HasIndex(x => x.WbsGroupId);
+            e.HasOne<ProjectWbsGroup>().WithMany().HasForeignKey(x => x.WbsGroupId).OnDelete(DeleteBehavior.Restrict);
         });
 
         mb.Entity<ServiceCase>(e =>
@@ -2753,6 +2770,123 @@ public class ErpDbContext(DbContextOptions<ErpDbContext> options) : DbContext(op
             e.HasIndex(x => new { x.TenantId, x.LegalEntityId });
             e.HasIndex(x => new { x.TenantId, x.LegalEntityId, x.DueAt }); // queue/breach scans
             e.HasIndex(x => x.RequesterId);
+        });
+
+        ConfigureProjectCosts(mb);
+    }
+
+    // ASSETS-deep P4 — project cost control tables (003ext/005/006/007/008/009/010/011/012/013/014).
+    // The consumed columns on project_budget_lines are EF concurrency tokens: two concurrent
+    // consumptions cannot both commit the same remainder (013 AC3, the depreciation precedent).
+    private static void ConfigureProjectCosts(ModelBuilder mb)
+    {
+        mb.Entity<ProjectWbsGroup>(e =>
+        {
+            e.ToTable("project_wbs_groups");
+            e.HasKey(x => x.Id);
+            e.HasIndex(x => new { x.TenantId, x.LegalEntityId, x.ProjectId, x.Code }).IsUnique();
+            e.HasIndex(x => x.ProjectId);
+            e.HasOne<Project>().WithMany().HasForeignKey(x => x.ProjectId).OnDelete(DeleteBehavior.Restrict);
+        });
+
+        mb.Entity<ProjectBaseline>(e =>
+        {
+            e.ToTable("project_baselines");
+            e.HasKey(x => x.Id);
+            e.HasIndex(x => new { x.TenantId, x.LegalEntityId, x.ProjectId, x.Version }).IsUnique();
+            e.HasIndex(x => x.ProjectId);
+            e.Property(x => x.Status).IsConcurrencyToken(); // double-approval race
+            e.HasOne<Project>().WithMany().HasForeignKey(x => x.ProjectId).OnDelete(DeleteBehavior.Restrict);
+        });
+
+        mb.Entity<ProjectBudgetLine>(e =>
+        {
+            e.ToTable("project_budget_lines");
+            e.HasKey(x => x.Id);
+            e.HasIndex(x => new { x.TenantId, x.LegalEntityId, x.ProjectId, x.Category, x.PeriodId }).IsUnique();
+            e.HasIndex(x => x.ProjectId);
+            // 013 AC3 — the money identity's race guard: UPDATE carries both consumed columns in
+            // the WHERE, so the loser of a concurrent pair matches zero rows and is refused
+            e.Property(x => x.ConsumedActuals).IsConcurrencyToken();
+            e.Property(x => x.ConsumedCommitments).IsConcurrencyToken();
+            e.HasOne<Project>().WithMany().HasForeignKey(x => x.ProjectId).OnDelete(DeleteBehavior.Restrict);
+        });
+
+        mb.Entity<ProjectAssignment>(e =>
+        {
+            e.ToTable("project_assignments");
+            e.HasKey(x => x.Id);
+            e.HasIndex(x => new { x.TenantId, x.LegalEntityId });
+            e.HasIndex(x => x.ProjectId);
+            e.HasIndex(x => x.WorkerId);
+            e.HasOne<Project>().WithMany().HasForeignKey(x => x.ProjectId).OnDelete(DeleteBehavior.Restrict);
+            e.HasOne<Employment>().WithMany().HasForeignKey(x => x.WorkerId).OnDelete(DeleteBehavior.Restrict);
+        });
+
+        mb.Entity<ProjectTimesheet>(e =>
+        {
+            e.ToTable("project_timesheets");
+            e.HasKey(x => x.Id);
+            e.HasIndex(x => new { x.TenantId, x.LegalEntityId, x.ProjectId, x.WorkerId, x.PeriodStart }).IsUnique();
+            e.HasIndex(x => x.ProjectId);
+            e.HasIndex(x => x.WorkerId);
+            e.Property(x => x.Status).IsConcurrencyToken(); // double-approval / approve-vs-return race
+            e.HasOne<Project>().WithMany().HasForeignKey(x => x.ProjectId).OnDelete(DeleteBehavior.Restrict);
+            e.HasOne<Employment>().WithMany().HasForeignKey(x => x.WorkerId).OnDelete(DeleteBehavior.Restrict);
+        });
+
+        mb.Entity<ProjectTimeEntry>(e =>
+        {
+            e.ToTable("project_time_entries");
+            e.HasKey(x => x.Id);
+            e.HasIndex(x => new { x.TenantId, x.LegalEntityId });
+            e.HasIndex(x => x.ProjectId);
+            e.HasIndex(x => x.WorkerId);
+            e.HasIndex(x => x.TimesheetId);
+            e.HasOne<Project>().WithMany().HasForeignKey(x => x.ProjectId).OnDelete(DeleteBehavior.Restrict);
+            e.HasOne<Employment>().WithMany().HasForeignKey(x => x.WorkerId).OnDelete(DeleteBehavior.Restrict);
+            e.HasOne<ProjectTimesheet>().WithMany().HasForeignKey(x => x.TimesheetId).OnDelete(DeleteBehavior.Restrict);
+        });
+
+        mb.Entity<ProjectExpense>(e =>
+        {
+            e.ToTable("project_expenses");
+            e.HasKey(x => x.Id);
+            e.HasIndex(x => new { x.TenantId, x.LegalEntityId });
+            e.HasIndex(x => x.ProjectId);
+            e.HasOne<Project>().WithMany().HasForeignKey(x => x.ProjectId).OnDelete(DeleteBehavior.Restrict);
+        });
+
+        mb.Entity<ProjectCommitment>(e =>
+        {
+            e.ToTable("project_commitments");
+            e.HasKey(x => x.Id);
+            e.HasIndex(x => new { x.TenantId, x.LegalEntityId, x.ProjectId, x.SourceSystemId, x.SourceVersion }).IsUnique();
+            e.HasIndex(x => x.ProjectId);
+            e.Property(x => x.OpenAmount).IsConcurrencyToken(); // double-release / double-approval race
+            e.Property(x => x.Status).IsConcurrencyToken();
+            e.HasOne<Project>().WithMany().HasForeignKey(x => x.ProjectId).OnDelete(DeleteBehavior.Restrict);
+        });
+
+        mb.Entity<ProjectActual>(e =>
+        {
+            e.ToTable("project_actuals");
+            e.HasKey(x => x.Id);
+            e.HasIndex(x => new { x.TenantId, x.LegalEntityId, x.ProjectId, x.SourceKey }).IsUnique();
+            e.HasIndex(x => x.ProjectId);
+            e.HasIndex(x => x.ReversalOfId);
+            e.Property(x => x.Status).IsConcurrencyToken(); // double-reversal race
+            e.HasOne<Project>().WithMany().HasForeignKey(x => x.ProjectId).OnDelete(DeleteBehavior.Restrict);
+        });
+
+        mb.Entity<ProjectChangeRequest>(e =>
+        {
+            e.ToTable("project_change_requests");
+            e.HasKey(x => x.Id);
+            e.HasIndex(x => new { x.TenantId, x.LegalEntityId });
+            e.HasIndex(x => x.ProjectId);
+            e.Property(x => x.Status).IsConcurrencyToken(); // double-decision race
+            e.HasOne<Project>().WithMany().HasForeignKey(x => x.ProjectId).OnDelete(DeleteBehavior.Restrict);
         });
     }
 
@@ -2883,7 +3017,13 @@ public class ErpDbContext(DbContextOptions<ErpDbContext> options) : DbContext(op
                      // ASSETS-deep P2 (AddAssetsDeepP2): capitalization source lines (acl) and
                      // settlement allocations (aca), components (acm), count campaigns (ccm) and
                      // scans (acs), timeline links (atl) — no seeds, so all start at 1
-                     "acl", "aca", "acm", "ccm", "acs", "atl" })
+                     "acl", "aca", "acm", "ccm", "acs", "atl",
+                     // ASSETS-deep P4 (AddAssetsDeepP4): project cost control — wbs groups (pwg),
+                     // baselines (pbs), budget lines (pjbl — pbl is TAKEN by price books),
+                     // assignments (pas), time entries (pte) and sheets (pts), expenses (pex),
+                     // commitments (pcmt), actuals (pac), change requests (pcr) — no seeds,
+                     // so all start at 1
+                     "pwg", "pbs", "pjbl", "pas", "pte", "pts", "pex", "pcmt", "pac", "pcr" })
             mb.HasSequence<long>($"doc_{prefix}");
         mb.HasSequence<long>("doc_a", s => s.StartsAt(2));
         mb.HasSequence<long>("doc_fxr", s => s.StartsAt(3));
