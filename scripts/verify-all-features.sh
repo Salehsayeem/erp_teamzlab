@@ -304,6 +304,15 @@ say "FINANCE-deep: AP ledger + payment run (P3, post-union)"
 req POST /api/v1/supplier-invoices "$FIN2" "{\"supplierId\":\"$SUP\",\"supplierDocumentNo\":\"SMOKE-APV-$RUN\",\"invoiceDate\":\"$TODAY_F\",\"dueDate\":\"$TODAY_F\",\"currency\":\"BDT\",\"lines\":[{\"itemSku\":\"$SKU\",\"description\":\"Smoke AP item\",\"qty\":20,\"unitPrice\":2.5,\"accountCode\":\"5100\"}],\"poId\":\"$PO\"}"
 expect_status 201 "POST /supplier-invoices (captured as finance maker U-015)"
 APV=$(printf '%s' "$BODY" | jget 'j.data.id')
+# keyed capture path: the SAME request + key twice must both 201 and return the SAME invoice
+# (regression pin — a nested-transaction bug 500'd exactly this keyed path while the unkeyed
+# capture above stayed green)
+req POST /api/v1/supplier-invoices "$FIN2" "{\"supplierId\":\"$SUP\",\"supplierDocumentNo\":\"SMOKE-APV-KEY-$RUN\",\"invoiceDate\":\"$TODAY_F\",\"dueDate\":\"$TODAY_F\",\"currency\":\"BDT\",\"lines\":[{\"itemSku\":\"$SKU\",\"description\":\"Smoke AP keyed item\",\"qty\":20,\"unitPrice\":2.5,\"accountCode\":\"5100\"}],\"poId\":\"$PO\"}" "Idempotency-Key: $RUN-apv"
+expect_status 201 "POST /supplier-invoices (Idempotency-Key)"
+KEYAPV=$(printf '%s' "$BODY" | jget 'j.data.id')
+req POST /api/v1/supplier-invoices "$FIN2" "{\"supplierId\":\"$SUP\",\"supplierDocumentNo\":\"SMOKE-APV-KEY-$RUN\",\"invoiceDate\":\"$TODAY_F\",\"dueDate\":\"$TODAY_F\",\"currency\":\"BDT\",\"lines\":[{\"itemSku\":\"$SKU\",\"description\":\"Smoke AP keyed item\",\"qty\":20,\"unitPrice\":2.5,\"accountCode\":\"5100\"}],\"poId\":\"$PO\"}" "Idempotency-Key: $RUN-apv"
+expect_status 201 "replay same Idempotency-Key -> 201 (keyed capture)"
+expect_json 'j.data.id' "$KEYAPV" "replay returns the SAME invoice id (no second write)"
 req POST "/api/v1/supplier-invoices/$APV/matches" "$FIN2" '{"qtyTolerancePct":5,"priceTolerancePct":2}'
 expect_status 201 "POST /supplier-invoices/{id}/matches (two-way vs procurement balances)"
 expect_json 'j.data.result' "Matched" "clean match inside tolerances (20 invoiced vs 20 accepted)"
