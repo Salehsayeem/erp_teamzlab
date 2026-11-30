@@ -55,6 +55,13 @@ export default function AssetCountsPage() {
   }, [token]);
   useEffect(() => { void load(); }, [load]);
 
+  // In-place list sync after mutations — load() would flash the whole page back to skeleton.
+  const refreshList = useCallback(async () => {
+    if (!token) return;
+    const res = await fetchCountCampaigns(token);
+    if (res.ok) setCampaigns(res.data);
+  }, [token]);
+
   const openDetail = useCallback(async (id: string) => {
     if (!token) return;
     setSelected(id);
@@ -109,10 +116,11 @@ export default function AssetCountsPage() {
       fail(res.code === "NETWORK" ? t.common.networkError : `${a.actionFailed}: ${res.message}`);
       return;
     }
-    // 052 AC2: a re-scan is a FLAG (200 duplicate=true), never an error or a second count
+    await openDetail(selected);
+    // 052 AC2: a re-scan is a FLAG (200 duplicate=true), never an error or a second count.
+    // Set after the refresh — openDetail clears scanFlag, so setting before would be wiped.
     if (res.data.duplicate) setScanFlag(a.duplicateFlag);
     else setScanForm({ assetId: "", countedLocationId: "", note: "" });
-    await openDetail(selected);
   }
 
   async function propose() {
@@ -124,7 +132,7 @@ export default function AssetCountsPage() {
       fail(res.code === "NETWORK" ? t.common.networkError : `${a.actionFailed}: ${res.message}`);
       return;
     }
-    await openDetail(selected);
+    await Promise.all([refreshList(), openDetail(selected)]);
   }
 
   async function confirmApprove() {
@@ -137,7 +145,7 @@ export default function AssetCountsPage() {
       fail(res.code === "NETWORK" ? t.common.networkError : `${a.actionFailed}: ${res.message}`);
       return;
     }
-    await openDetail(selected);
+    await Promise.all([refreshList(), openDetail(selected)]);
   }
 
   const statusLabel = (s: string) => (a.status as Record<string, string>)[s] ?? s;
@@ -201,6 +209,7 @@ export default function AssetCountsPage() {
           ) : null}
           {detailPhase === "success" && detail !== null ? (
             <div className="stack">
+              <p className="t-caption">{a.columns.status}: <Badge tone={statusTone(detail.campaign.status)}>{statusLabel(detail.campaign.status)}</Badge></p>
               <h3 className="t-title">{a.scansTitle}</h3>
               <div className="form">
                 <Input id="cc-scan-asset" label={a.scanAsset} className="input mono" value={scanForm.assetId}
