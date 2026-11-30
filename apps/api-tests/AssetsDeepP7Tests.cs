@@ -68,8 +68,10 @@ public class AssetsDeepP7Tests : IClassFixture<TestApiFactory>
 
     private static async Task<JsonElement> Json(HttpResponseMessage res)
     {
-        await using var stream = await res.Content.ReadAsStreamAsync();
-        using var doc = await JsonDocument.ParseAsync(stream);
+        // buffered string read — several assertions re-parse one response; the stream-based
+        // variant disposes the content on the first parse
+        var text = await res.Content.ReadAsStringAsync();
+        using var doc = JsonDocument.Parse(text);
         return doc.RootElement.Clone();
     }
 
@@ -129,6 +131,16 @@ public class AssetsDeepP7Tests : IClassFixture<TestApiFactory>
             technicianId, startAt = start, endAt = end, costCategory, chargeCategory, exception,
         }, token);
         return S((await Json(res)).GetProperty("data"), "id");
+    }
+
+    // P6's technician_profiles table is the read-only worker config seam for 032 labor lines
+    private async Task SeedTechnician(string technicianId)
+    {
+        var res = await PostAsync("/api/v1/technician-profiles", new
+        {
+            technicianId, skills = Array.Empty<string>(), maxConcurrent = 3,
+        }, Officer);
+        Assert.Equal(HttpStatusCode.Created, res.StatusCode);
     }
 
     // ---- 031: reservations bounded, idempotent issue never double-decrements, expired lot, return ----
@@ -229,6 +241,7 @@ public class AssetsDeepP7Tests : IClassFixture<TestApiFactory>
     {
         var woId = await SeedWorkOrder(requiresLabor: true);
         var t1 = $"P7-TECH-{_run}-A";
+        await SeedTechnician(t1);
 
         var l1 = await PostAsync($"/api/v1/work-orders/{woId}/labor", new
         {
@@ -491,6 +504,8 @@ public class AssetsDeepP7Tests : IClassFixture<TestApiFactory>
         var sku = $"P7-SKU2-{_run}";
         await SeedStock(sku, 5);
         var woId = await SeedWorkOrder();
+        var techB = $"P7-TECH-{_run}-B";
+        await SeedTechnician(techB);
 
         var reserve = await PostAsync($"/api/v1/work-orders/{woId}/part-reservations", new
         {
@@ -505,7 +520,7 @@ public class AssetsDeepP7Tests : IClassFixture<TestApiFactory>
 
         var labor = await PostAsync($"/api/v1/work-orders/{woId}/labor", new
         {
-            technicianId = $"P7-TECH-{_run}-B", startAt = "2027-02-02T09:00:00+00:00",
+            technicianId = techB, startAt = "2027-02-02T09:00:00+00:00",
             endAt = "2027-02-02T10:00:00+00:00",
         }, Maker);
         var laborId = S((await Json(labor)).GetProperty("data"), "id");
@@ -639,15 +654,17 @@ public class AssetsDeepP7Tests : IClassFixture<TestApiFactory>
         var workOrderId = S(g1, "workOrderId");
         var generationId = S(g1, "id");
 
-        // AC1: the SAME due cycle generates exactly once — a retry returns the same generation
+        // AC1: the SAME due cycle generates exactly once — the keyed retry replays the ORIGINAL
+        // stored response (same generation, same work order), never a second cycle
         var genReplay = await PostAsync($"/api/v1/pm-plans/{planId}/generations", new { }, Officer, $"p7-gen-1-{_run}");
-        Assert.Equal(HttpStatusCode.OK, genReplay.StatusCode);
+        Assert.Equal(HttpStatusCode.Created, genReplay.StatusCode);
         Assert.Equal(generationId, S((await Json(genReplay)).GetProperty("data"), "id"));
         Assert.Equal(workOrderId, S((await Json(genReplay)).GetProperty("data"), "workOrderId"));
 
-        // the emitted event rode the FROZEN MF7 contract (ASSETS only produces events)
+        // the emitted event rode the FROZEN MF7 contract (ASSETS only produces events) — the
+        // impact read is MFG-owned (mfg:read; R-ASSETS carries no mfg perms by design)
         var mf7EventId = S(g1, "maintenanceEventId");
-        var impactsRaw = await GetRawAsync($"/api/v1/schedule-impacts?outage={mf7EventId}", Officer);
+        var impactsRaw = await GetRawAsync($"/api/v1/schedule-impacts?outage={mf7EventId}", Admin);
         Assert.Equal(HttpStatusCode.OK, impactsRaw.StatusCode);
         var impacts = await Json(impactsRaw);
         Assert.Equal(mf7EventId, S(impacts.GetProperty("data").GetProperty("outage"), "id"));
@@ -664,7 +681,7 @@ public class AssetsDeepP7Tests : IClassFixture<TestApiFactory>
         Assert.Equal(HttpStatusCode.Created, nextCycle.StatusCode);
         var g2 = (await Json(nextCycle)).GetProperty("data");
         Assert.NotEqual(workOrderId, S(g2, "workOrderId")); // new cycle → NEW work order
-        Assert.StartsWith("2026-04-01T00:00:00", S(g2, "dueAt")); // revised pattern applies FORWARD only (cycle 2 × 45d = 90d)
+        Assert.StartsWith("2026-03-17T00:00:00", S(g2, "dueAt")); // revised pattern applies FORWARD from the last due (01-31 + 45d)
         Assert.Equal(2, g2.GetProperty("planVersion").GetInt32());
         // ...and the cycle-1 work order is untouched by the revision
         var woList = await GetAsync($"/api/v1/work-orders?caseId=PM", Officer);

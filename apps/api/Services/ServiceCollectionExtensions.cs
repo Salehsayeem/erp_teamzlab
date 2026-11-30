@@ -77,6 +77,12 @@ public static class ServiceCollectionExtensions
         services.AddScoped<IServiceOfferingService, ServiceOfferingService>();
         services.AddScoped<ISlaService, SlaService>();
         services.AddScoped<IWorkOrderService, WorkOrderService>();
+        // ASSETS-deep P7 — field ops/evidence/notifications/billing prep (031-039), offline
+        // sync (036) and PM plans/generations (040, MF7 emission via IMaintenanceService)
+        services.AddScoped<IFieldOpsRepository, FieldOpsRepository>();
+        services.AddScoped<IFieldOpsService, FieldOpsService>();
+        services.AddScoped<IFieldSyncService, FieldSyncService>();
+        services.AddScoped<IPmPlanService, PmPlanService>();
         services.AddScoped<IAuditRepository, AuditRepository>();
         services.AddScoped<IFiscalPeriodRepository, FiscalPeriodRepository>();
         services.AddScoped<IAccountRepository, AccountRepository>();

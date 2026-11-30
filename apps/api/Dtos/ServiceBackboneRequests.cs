@@ -41,7 +41,10 @@ public sealed record CreateWorkOrderRequest(string CaseId, string SourceLink, st
     string? RequestedWork, string? LocationId, bool RequiresLabor, bool RequiresParts,
     bool RequiresInspection, bool RequiresEvidence);
 public sealed record CompleteWorkOrderRequest(decimal? LaborHours, int? PartsCount,
-    string? InspectionResult, string? EvidenceRef, string? DiagnosisCode);
+    string? InspectionResult, string? EvidenceRef, string? DiagnosisCode,
+    // ASSETS-deep P7 (032 AC3): an explicit zero-work reason discharges the labor/parts
+    // requirements — completion must report missing labor or the zero-work reason
+    string? ZeroWorkReason = null);
 
 // 030 dispatch
 public sealed record UpsertTechnicianProfileRequest(string TechnicianId, IReadOnlyList<string> Skills,

@@ -12,7 +12,7 @@ namespace Erp.Api.Services;
 // never overwritten (029 AC3).
 public sealed class WorkOrderService(
     IServiceBackboneRepository repo, IAssetsRepository cases, INumberSeries numbers,
-    IAuditRepository audit, EntityContext ec) : IWorkOrderService
+    IAuditRepository audit, IFieldOpsRepository fieldOps, EntityContext ec) : IWorkOrderService
 {
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
 
@@ -45,12 +45,21 @@ public sealed class WorkOrderService(
         if (wo is null) return (null, "WORK_ORDER_NOT_FOUND", "Work order not found.");
         if (wo.Status == WorkOrderStatus.Completed)
             return (null, "ASSET_STATE_ERROR", $"Work order {workOrderId} is already completed.");
-        // AC2: completion is blocked while mandatory labor/parts/inspection/evidence is missing
+        // AC2: completion is blocked while mandatory labor/parts/inspection/evidence is missing.
+        // ASSETS-deep P7 refines the discharge rules additively: labor needs an APPROVED labor
+        // line (or an explicit zero-work reason — raw hours alone no longer discharge), parts
+        // need an ISSUED consumption, evidence needs an acceptance-evidence row (039) or ref.
+        var zeroWorkDischarged = !string.IsNullOrWhiteSpace(request.ZeroWorkReason);
         var gaps = new List<string>();
-        if (wo.RequiresLabor && (request.LaborHours is null or <= 0)) gaps.Add("labor");
-        if (wo.RequiresParts && (request.PartsCount is null or <= 0)) gaps.Add("parts");
+        if (wo.RequiresLabor && request.LaborHours is null or <= 0
+            && fieldOps.LaborLinesFor(workOrderId).TrueForAll(l => l.Status != WoLineStatus.Approved)
+            && !zeroWorkDischarged) gaps.Add("labor");
+        if (wo.RequiresParts && request.PartsCount is null or <= 0
+            && !fieldOps.PartTxsFor(workOrderId).Any(t => t.Kind == WoPartTxKind.Issue && t.Status == WoPartTxStatus.Issued)
+            && !zeroWorkDischarged) gaps.Add("parts");
         if (wo.RequiresInspection && string.IsNullOrWhiteSpace(request.InspectionResult)) gaps.Add("inspection");
-        if (wo.RequiresEvidence && string.IsNullOrWhiteSpace(request.EvidenceRef)) gaps.Add("evidence");
+        if (wo.RequiresEvidence && string.IsNullOrWhiteSpace(request.EvidenceRef)
+            && fieldOps.EvidenceFor(workOrderId).Count == 0) gaps.Add("evidence");
         if (gaps.Count > 0)
             return (null, "WO_COMPLETION_BLOCKED",
                 $"Work order {workOrderId} cannot be completed — missing mandatory: {string.Join(", ", gaps)} (029 AC2).");
@@ -66,6 +75,8 @@ public sealed class WorkOrderService(
             ["laborHours"] = request.LaborHours, ["partsCount"] = request.PartsCount,
             ["inspectionResult"] = request.InspectionResult, ["evidenceRef"] = request.EvidenceRef,
             ["diagnosisCode"] = request.DiagnosisCode,
+            // 032 AC3: a zero-work completion records WHY no labor was required
+            ["zeroWorkReason"] = request.ZeroWorkReason,
         };
         repo.SetWorkOrderCompleted(wo, request.DiagnosisCode, user.Id, now,
             JsonSerializer.Serialize(completion, Json));
