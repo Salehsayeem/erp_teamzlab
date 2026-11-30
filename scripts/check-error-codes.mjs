@@ -16,10 +16,15 @@ const NESTED_ONLY = new Set(["OUTPUT_SHORTFALL", "WIP_REMAINDER", "EMPTY_POPULAT
 
 // Emission shapes: Envelope.Fail/FailBody*("CODE", …), service tuple
 // (null, "CODE", "msg"), and parenthesized ("CODE", $"msg") tuples.
+// Position-3 tuples: code after two non-string elements — (null, false, "CODE", …)
+// (P7 FieldOpsService), (null, null, "CODE", …) and (Enum.Value, var, "CODE", …) (P4/P6).
+// Bare code return: `return "CODE";` handed to a tuple as a variable (P4 BUDGET_CONCURRENCY).
 const PATTERNS = [
   /(?:Envelope\.)?Fail(?:Body|BodyPrerequisites|BodyItems)?\(\s*"([A-Z][A-Z0-9_]{2,})"/g,
   /\(\s*null\s*,\s*"([A-Z][A-Z0-9_]{2,})"\s*,/g,
   /\(\s*"([A-Z][A-Z0-9_]{2,})"\s*,\s*\$?"/g,
+  /\(\s*[A-Za-z_][\w.]*\s*,\s*(?:null|false|true|[A-Za-z_][\w.]*)\s*,\s*"([A-Z][A-Z0-9_]{2,})"/g,
+  /\breturn\s+"([A-Z][A-Z0-9_]{2,})"\s*;/g,
 ];
 
 function walk(dir) {
