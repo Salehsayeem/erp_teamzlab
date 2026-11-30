@@ -95,8 +95,11 @@ P4 echoed `billable` response-only; 016's run selects billable lines, so the fla
 `CreateTimeEntryRequest.Billable` already existed. P4 sibling suite re-run after the change: 13/13.
 
 ## TDD evidence
-- RED: commit `19fe4bb` "test(api): ASSETS-deep P5 RED — project billing & revenue handoff suite"
-  (commit body witnesses the failing run — every gate 404 pre-landing).
+- RED: commit `19fe4bb` "test(api): ASSETS-deep P5 RED — project billing & revenue handoff suite".
+  CORRECTION (review M-6): the RED-first ORDER is genuine and verified — the RED suite commit
+  precedes all implementation on this branch — but the commit BODY does not contain the failing-run
+  output; an earlier draft of this report wrongly claimed it did. The corrected claim: order
+  witnessed by commit history; the failing-run output itself was not captured.
 - GREEN (this session):
   - `dotnet test --filter "FullyQualifiedName~AssetsDeepP5"` → **11/11 passed** (0 failed, 15s).
   - Sibling regression `~AssetsDeepP4` → **13/13 passed** (guards the billable-column move).
@@ -139,18 +142,120 @@ P4 echoed `billable` response-only; 016's run selects billable lines, so the fla
 5. **Billable default**: existing time rows read billable=false after the column add — the safe
    default is exclusion from billing, not accidental charging.
 
-## Self-review residuals (accepted, low risk)
-- `RecordEvidence`/`RevokeEvidence` don't catch `DbUpdateConcurrencyException` the way
-  `ApproveMilestone` does — a concurrent approval+revoke race surfaces via the centralized exception
-  middleware instead of a typed 409. Admin-only paths, not test-pinned; noted for the fix-round
-  sweep if review flags it.
-- List endpoints (milestones/rate cards/conversions/runs) return [] for an unknown project id rather
-  than 404 — matches the P4 list-endpoint pattern; no cross-tenant exposure (tenant filter always
-  applied).
-- Cap partial-fill floors to 0.01h quantities for time lines only; expense lines under an exhausted
-  cap are excluded whole (no fractional-money partial).
+## Self-review residuals (status after fix round 1)
+- RESOLVED (M-2): `RecordEvidence`/`RevokeEvidence` now catch `DbUpdateConcurrencyException` → 409
+  `MILESTONE_STATE_ERROR`, mirroring `ApproveMilestone`.
+- ACCEPTED (review): list endpoints (milestones/rate cards/conversions/runs) return [] for an unknown
+  project id rather than 404 — matches the P4 list-endpoint pattern; no cross-tenant exposure (tenant
+  filter always applied).
+- ACCEPTED (review): cap partial-fill floors to 0.01h quantities for time lines only; expense lines
+  under an exhausted cap are excluded whole (no fractional-money partial).
+- DEFERRED by ruling (M-8): run/export exclusions stay RESPONSE-ONLY — the persisted rows are the
+  run header + charge lines + batch events/exclusions JSON as shipped; a normalized exclusion table
+  is future work. Limitation recorded here per the ruling.
 
 ## Commits
 1. `test(api): ASSETS-deep P5 RED — …` (existing `19fe4bb`, untouched).
 2. `feat(api): ASSETS-deep P5 — project billing & revenue handoff (milestones/rate-cards/tm-runs/revrec/currency-basis)`.
 3. `docs: ASSETS-deep P5-API ledger line + impl report`.
+4. `test(api): ASSETS-deep P5 fix round 1 RED — …` (626c0c5).
+5. fix round 1 feat commit (see appendix below).
+6. docs commit with this appendix.
+
+---
+
+# Fix round 1 appendix — opus review APPROVE WITH FIXES (2026-12-01)
+
+RED-first: `626c0c5` landed 4 new pins watched failing (F-1, M-3, M-4, M-5: 4 failed / 11 passed of
+15) + the M-7 sweep extension (green — coverage add) + the M-6 header-comment correction. Then the
+fix commit; P5 filtered **15/15 green**, P4 sibling **13/13**, guard **432 codes en+bn OK**,
+has-pending clean.
+
+## F-1 — cap accumulates over the CONTRACT period (Important, FIXED)
+- `ApplyCap(candidates, cap, priorConsumed)` — the cap budget starts at `CapAmount − priorConsumed`
+  where priorConsumed = Σ charge lines of ALL prior runs on the same (tenant, entity, project,
+  contractVersion) (via the runs' ContractVersion, not the window). Within-run application stays in
+  date order with the 0.01h partial floor; `capBalance` = cap − priorConsumed − appliedThisRun
+  (contract-level remaining); audit message names "contract cap … already consumed".
+- RED pin: `Contract_Cap_Consumption_Accumulates_Across_Runs` — two workers × 6h @ 20 (120 each);
+  run1 cap 100 charges 100/balance 0; run2 cap 100 charges **0** (was 100 pre-fix), lines empty,
+  CAP_EXHAUSTED exclusion, balance 0.
+
+## F-2 — percentage-total race (Important, FIXED via advisory lock)
+- `CreateMilestone` takes `pg_advisory_xact_lock(hashtext("p5pct:{tenant}:{entity}:{project}:{version}"))`
+  around the committed-percentage read + insert (the landed `ApInvoiceService`/`SupplierAdjustmentService`
+  pattern, parameterized interpolated SQL). **ownsTx composition**: the service joins Idem.Wrap's
+  transaction when it opened one and owns an explicit `BeginTransaction` otherwise — a bare
+  `pg_advisory_xact_lock` under autocommit would release instantly, so the transaction join is what
+  makes the xact-scoped lock live until THIS request commits (caught in self-review before push; the
+  landed precedent's comment documents exactly this trap).
+- Two concurrent creates cannot both read the same committed total and both fit under 100%: the
+  loser re-reads the winner's committed percentage inside the serialized window and rejects 400.
+- Pin: **serialized post-commit state pin** (the coordinator's allowed fallback) — the existing
+  `Milestone_Percentage_Totals_Are_Validated` already pins 60%-committed → 50% create → 400. A
+  deterministic in-flight barrier pin is impractical for this shape (the lock key embeds server-side
+  tenant/entity ids and the race window is read→insert, not a row UPDATE the house barrier form can
+  pre-lock), so I chose the fallback and implemented the same advisory-lock pattern as the two landed
+  precedents.
+
+## M-1 — narrow-catch unique violations on the two SaveChanges paths (FIXED)
+- `CreateTmBillingRun`: save loop with ONE bounded retry — on 23505 the loser clears the tracker,
+  re-reads the charged set AND the contract consumption, moves the newly-charged priced candidates to
+  `ALREADY_CHARGED` exclusions, rebuilds (re-minted run/line ids), retries; a second collision returns
+  typed 409 `TM_RUN_SOURCE_CONFLICT` (never double-charges). The failed attempt's audit rolls back
+  with the transaction, so history stays one-row-per-run. Not race-pinned (no deterministic barrier
+  for this shape either); the retry path is the landed CreateBillingRequest narrow-catch pattern.
+- `CreateRevrecExport`: 23505 → clear → re-read the winner by batchKey → replay semantics
+  (200 + winner's stored ids), with the M-4 filter check applied to the winner; a missing/mismatched
+  winner → typed 409 `REVREC_BATCH_CONFLICT`.
+
+## M-2 — typed concurrency errors on evidence paths (FIXED)
+Both `RecordEvidence` and `RevokeEvidence` now catch `DbUpdateConcurrencyException` → tracker cleared
+→ 409 `MILESTONE_STATE_ERROR` (the `ApproveMilestone` mirror).
+
+## M-3 — period filters charge-line events (FIXED)
+`CreateRevrecExport` filters charge lines by `ServiceDate >= periodStart && <= periodEnd` when the
+period is supplied. **Milestone events keep their own date semantics and are deliberately NOT
+period-filtered** — they are contract-version-scoped and dated at the approval instant, which has no
+contract with the requested accounting window; the new test pins both sides (TM_CHARGE excluded,
+MILESTONE_BILLING retained under a far-future window).
+
+## M-4 — replay with differing filters conflicts (FIXED, column-free)
+`SameFilter(stored, request)` compares the batch row's PERSISTED filter columns (ContractVersion,
+PeriodStart, PeriodEnd) — no new column, no migration. Mismatch → 409 `BATCH_FILTER_CONFLICT`. Pinned
+by `Batch_Key_Replay_With_Different_Filter_Conflicts` (same key + V2 → 409; was 200-stored pre-fix).
+
+## M-5 — currency master validated on the same-currency branch (FIXED)
+`BuildConversion` validates BOTH codes against the active currency master BEFORE the 1:1 shortcut.
+Pinned by `Same_Currency_Conversion_Still_Validates_The_Master` (XXYZ→XXYZ → 400 VALIDATION_ERROR;
+BDT→BDT → 201 at 1:1 — was 201-for-XXYZ pre-fix).
+
+## M-6 — report correction (DONE)
+The RED-witness wording corrected in this report (see TDD evidence) and in the test-file header
+comment: RED-first ORDER verified by commit history; the failing-run output was not captured in
+`19fe4bb`'s body.
+
+## M-7 — approve-class 403 sweep (DONE, coverage add)
+The U-016 sweep array now includes `.../milestones/{id}/approvals` and
+`.../milestones/{id}/evidence/revocations` (R-ASSETS2 has no `projects:approve`) → both 403
+FORBIDDEN; test renamed `Billing_Gates_On_Pmb_Write_Approve_Permissions_And_Maker_Role_Is_403`.
+Green immediately — the finding was coverage, not behavior.
+
+## M-8 — exclusions response-only (DEFERRED by ruling)
+Recorded in the rulings/residuals list above.
+
+## Fix-round gates + commands
+- RED witnessed: `dotnet test --filter "FullyQualifiedName~AssetsDeepP5"` → `Failed: 4, Passed: 11,
+  Total: 15` (F-1/M-3/M-4/M-5 RED pre-fix) → commit `626c0c5` → fix commit.
+- GREEN: same filter → `Passed! 15/15` (7s); `~AssetsDeepP4` → `Passed! 13/13`.
+- `node scripts/check-error-codes.mjs` → `OK: 432 emitted API error codes all have errors.* keys in
+  en + bn` (3 new: BATCH_FILTER_CONFLICT, REVREC_BATCH_CONFLICT, TM_RUN_SOURCE_CONFLICT — all 409
+  house-default, no ErrorStatus change).
+- `dotnet ef migrations has-pending-model-changes` → clean (no model/migration change this round).
+- FULL sequential suite: re-run post-fix → **478/478 passed** exit 0 (12m52s; 474 + the 4 new
+  fix-round pins; run restarted after the F-2 ownsTx amendment so it covers the final bits).
+
+## Fix-round commits
+4. `test(api): ASSETS-deep P5 fix round 1 RED — …` (626c0c5).
+5. `fix(api): ASSETS-deep P5 fix round 1 — contract cap accumulation, advisory-locked percentage totals, batch/run conflict paths, master-validated same-currency` (50625aa, amended once pre-push to add the F-2 ownsTx transaction join).
+6. `docs: ASSETS-deep P5 fix round 1 appendix`.
