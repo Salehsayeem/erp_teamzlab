@@ -217,7 +217,7 @@ req POST /api/v1/tax-profiles/resolve "$FIN" '{"country":"QT","facts":{}}'
 expect_status 200 "resolve returns the single applicable profile"
 expect_json 'j.data.jurisdiction.code' "SMOKE-P4-TJ" "resolve pins the configured jurisdiction"
 # the mandated chain continues: evidence -> publication draft -> approve/publish -> workpaper + reconciliation
-TODAY_F="$(date +%F)"
+TODAY_F="$(date -u +%F)" # UTC: the API's journal tax point resolves in UTC — a local/UTC mismatch here fails TAX_CODE_NOT_EFFECTIVE after local midnight
 req POST /api/v1/tax-evidences "$FIN" '{"kind":"Exemption","jurisdictionCode":"SMOKE-P4-TJ","counterpartyId":"SMOKE-P4-CP","reason":"SMOKE-P4 statutory relief","evidenceRef":"SMOKE-P4-cert","validFrom":"2025-01-01","validTo":"2030-01-01"}'
 expect_status 201 "POST /tax-evidences (exemption certificate)"
 # 032/035: the revision must be effective ON the posting date (today) and the rate must make
@@ -266,7 +266,7 @@ expect_status 200 "checker issues the credit note (balanced correction journal)"
 req GET "/api/v1/credit-notes?invoiceId=$INV" "$FIN"
 expect_status 200 "GET /credit-notes (invoice history)"
 expect_json "(j.data.find(n=>n.id==='$CRN')||{}).signedImpact" "-5" "signed impact visible in both histories"
-req POST /api/v1/receipt-candidates "$SALES" '{"customerId":"'"$CUS"'","bankRef":"SMOKE-P4-BANK-'"$RUN"'","amount":10,"currency":"BDT","valueDate":"'"$(date +%F)"'","channel":"bank-transfer"}'
+req POST /api/v1/receipt-candidates "$SALES" '{"customerId":"'"$CUS"'","bankRef":"SMOKE-P4-BANK-'"$RUN"'","amount":10,"currency":"BDT","valueDate":"'"$(date -u +%F)"'","channel":"bank-transfer"}'
 expect_status 201 "POST /receipt-candidates (SALES intake, Q-F8)"
 RCP=$(printf '%s' "$BODY" | jget 'j.data.id')
 req POST "/api/v1/receipt-candidates/$RCP/allocations" "$FIN" '{"invoiceId":"'"$INV"'","amount":5,"reason":"SMOKE-P4 part payment"}'
@@ -403,7 +403,7 @@ expect_status 201 "POST /assets/{id}/capitalizations (P2 asset to active)"
 CAPEVT2=$(printf '%s' "$BODY" | jget 'j.data.event.id')
 req POST "/api/v1/assets/$FAP2/capitalizations/$CAPEVT2/approvals" "$ACHECK" '{}'
 expect_status 200 "checker approves P2 capitalization"
-req POST /api/v1/asset-count-campaigns "$ASSETS" "{\"name\":\"Smoke Count $RUN\",\"snapshotDate\":\"$(date +%F)\"}" "Idempotency-Key: $RUN-ccm"
+req POST /api/v1/asset-count-campaigns "$ASSETS" "{\"name\":\"Smoke Count $RUN\",\"snapshotDate\":\"$(date -u +%F)\"}" "Idempotency-Key: $RUN-ccm"
 expect_status 201 "POST /asset-count-campaigns (snapshot population)"
 CCM=$(printf '%s' "$BODY" | jget 'j.data.id')
 expect_json 'j.data.populationSize >= 1' "true" "campaign snapshots its population (052 AC1)"
@@ -448,37 +448,37 @@ expect_status 200 "checker reclassifies the task into the group (authorized even
 req GET "/api/v1/projects/$PRJ/wbs-groups" "$AMAKER"
 expect_status 200 "GET wbs-groups (maker reads the rollup)"
 expect_json '(j.data.find(g=>g.code==="SITE")||{rollupHoursEstimate:0}).rollupHoursEstimate===8' "true" "rollup identity: group total = sum of children (003 AC3)"
-req POST "/api/v1/projects/$PRJ/baselines" "$ASSETS" "{\"effectiveDate\":\"$(date +%F)\",\"budgetAmount\":10000}"
+req POST "/api/v1/projects/$PRJ/baselines" "$ASSETS" "{\"effectiveDate\":\"$(date -u +%F)\",\"budgetAmount\":10000}"
 expect_status 201 "POST baselines (pending v1 snapshot)"
 BL=$(printf '%s' "$BODY" | jget 'j.data.id')
 req POST "/api/v1/projects/$PRJ/baselines/$BL/approvals" "$ASSETS" '{}'
 expect_status 409 "proposer cannot approve their own baseline (maker-checker)"
 req POST "/api/v1/projects/$PRJ/baselines/$BL/approvals" "$ACHECK" '{}'
 expect_status 200 "checker approves baseline v1 (immutable snapshot)"
-req POST "/api/v1/projects/$PRJ/budget-lines" "$ASSETS" "{\"category\":\"Materials\",\"periodId\":\"$(date +%Y-%m)\",\"periodStart\":\"$(date +%Y-%m-01)\",\"periodEnd\":\"$(date +%Y-%m-28)\",\"amount\":1000,\"overLimitPolicy\":\"Block\"}"
+req POST "/api/v1/projects/$PRJ/budget-lines" "$ASSETS" "{\"category\":\"Materials\",\"periodId\":\"$(date -u +%Y-%m)\",\"periodStart\":\"$(date +%Y-%m-01)\",\"periodEnd\":\"$(date +%Y-%m-28)\",\"amount\":1000,\"overLimitPolicy\":\"Block\"}"
 expect_status 201 "POST budget-lines (project+category+period, Q-A6)"
-req POST "/api/v1/projects/$PRJ/commitments" "$ASSETS" "{\"sourceSystemId\":\"PO-SMK-$RUN\",\"sourceVersion\":1,\"sourceType\":\"PurchaseOrder\",\"category\":\"Materials\",\"periodId\":\"$(date +%Y-%m)\",\"amount\":100}" "Idempotency-Key: $RUN-cmt"
+req POST "/api/v1/projects/$PRJ/commitments" "$ASSETS" "{\"sourceSystemId\":\"PO-SMK-$RUN\",\"sourceVersion\":1,\"sourceType\":\"PurchaseOrder\",\"category\":\"Materials\",\"periodId\":\"$(date -u +%Y-%m)\",\"amount\":100}" "Idempotency-Key: $RUN-cmt"
 expect_status 201 "POST commitments (consumes the commitments column)"
 CMT=$(printf '%s' "$BODY" | jget 'j.data.id')
-req POST "/api/v1/projects/$PRJ/commitments" "$ASSETS" "{\"sourceSystemId\":\"PO-SMK-$RUN\",\"sourceVersion\":1,\"sourceType\":\"PurchaseOrder\",\"category\":\"Materials\",\"periodId\":\"$(date +%Y-%m)\",\"amount\":100}"
+req POST "/api/v1/projects/$PRJ/commitments" "$ASSETS" "{\"sourceSystemId\":\"PO-SMK-$RUN\",\"sourceVersion\":1,\"sourceType\":\"PurchaseOrder\",\"category\":\"Materials\",\"periodId\":\"$(date -u +%Y-%m)\",\"amount\":100}"
 expect_status 200 "same source id+version replays the SAME commitment (011 AC1)"
-req POST "/api/v1/projects/$PRJ/actuals" "$ASSETS" "{\"sourceKey\":\"ACT-SMK-$RUN\",\"category\":\"Materials\",\"periodId\":\"$(date +%Y-%m)\",\"accountingDate\":\"$(date +%F)\",\"amount\":200}" "Idempotency-Key: $RUN-act"
+req POST "/api/v1/projects/$PRJ/actuals" "$ASSETS" "{\"sourceKey\":\"ACT-SMK-$RUN\",\"category\":\"Materials\",\"periodId\":\"$(date -u +%Y-%m)\",\"accountingDate\":\"$(date -u +%F)\",\"amount\":200}" "Idempotency-Key: $RUN-act"
 expect_status 201 "POST actuals (idempotent source key)"
 ACT=$(printf '%s' "$BODY" | jget 'j.data.id')
-req POST "/api/v1/projects/$PRJ/actuals" "$ASSETS" "{\"sourceKey\":\"ACT-SMK-$RUN\",\"category\":\"Materials\",\"periodId\":\"$(date +%Y-%m)\",\"accountingDate\":\"$(date +%F)\",\"amount\":200}"
+req POST "/api/v1/projects/$PRJ/actuals" "$ASSETS" "{\"sourceKey\":\"ACT-SMK-$RUN\",\"category\":\"Materials\",\"periodId\":\"$(date -u +%Y-%m)\",\"accountingDate\":\"$(date -u +%F)\",\"amount\":200}"
 expect_status 200 "replay of the same source key returns the SAME actual (012 AC1)"
 req GET "/api/v1/projects/$PRJ/budget-lines" "$ASSETS"
 expect_status 200 "GET budget-lines (consumption board)"
 expect_json '(j.data.find(l=>l.category==="Materials")||{}).available===700' "true" "budget identity: 1000 - 200 actuals - 100 commitments = 700 (013 AC1)"
-req POST "/api/v1/projects/$PRJ/actuals" "$ASSETS" "{\"sourceKey\":\"ACT-SMK-OV-$RUN\",\"category\":\"Materials\",\"periodId\":\"$(date +%Y-%m)\",\"accountingDate\":\"$(date +%F)\",\"amount\":800}"
+req POST "/api/v1/projects/$PRJ/actuals" "$ASSETS" "{\"sourceKey\":\"ACT-SMK-OV-$RUN\",\"category\":\"Materials\",\"periodId\":\"$(date -u +%Y-%m)\",\"accountingDate\":\"$(date -u +%F)\",\"amount\":800}"
 expect_status 409 "over-limit under the block policy refused (013 AC2)"
 req POST "/api/v1/projects/$PRJ/actuals/$ACT/reversals" "$ACHECK" '{"reason":"smoke correction"}'
 expect_status 201 "reversal is a NEW linked row — posted actual immutable (012 AC2)"
-req POST "/api/v1/projects/$PRJ/expenses" "$ASSETS" "{\"category\":\"Travel\",\"expenseDate\":\"$(date +%F)\",\"amount\":5000,\"currency\":\"BDT\"}"
+req POST "/api/v1/projects/$PRJ/expenses" "$ASSETS" "{\"category\":\"Travel\",\"expenseDate\":\"$(date -u +%F)\",\"amount\":5000,\"currency\":\"BDT\"}"
 expect_status 400 "over-threshold expense without evidence refused (010 AC2)"
-req POST "/api/v1/projects/$PRJ/expenses" "$ASSETS" "{\"category\":\"Travel\",\"expenseDate\":\"$(date +%F)\",\"amount\":250,\"currency\":\"BDT\"}"
+req POST "/api/v1/projects/$PRJ/expenses" "$ASSETS" "{\"category\":\"Travel\",\"expenseDate\":\"$(date -u +%F)\",\"amount\":250,\"currency\":\"BDT\"}"
 expect_status 201 "below-threshold expense posts"
-req POST "/api/v1/projects/$PRJ/time-entries" "$ASSETS" "{\"workerId\":\"WKR-NONE\",\"workDate\":\"$(date +%F)\",\"hours\":0}"
+req POST "/api/v1/projects/$PRJ/time-entries" "$ASSETS" "{\"workerId\":\"WKR-NONE\",\"workDate\":\"$(date -u +%F)\",\"hours\":0}"
 expect_status 400 "zero-duration time entry rejected (008 AC1)"
 req POST "/api/v1/projects/$PRJ/change-requests" "$ASSETS" "{\"title\":\"Smoke CR $RUN\",\"budgetImpact\":250}"
 expect_status 201 "POST change-requests (pending, non-effective)"
@@ -555,7 +555,13 @@ expect_status 403 "maker-only role cannot complete a work order (swo:approve gat
 req POST "/api/v1/work-orders/$WO/completions" "$ASSETS" '{"laborHours":0,"evidenceRef":null}'
 expect_status 409 "completion blocked naming the mandatory gaps (029 AC2)"
 expect_json 'j.error.code' "WO_COMPLETION_BLOCKED" "block carries the machine-readable code"
-req POST "/api/v1/work-orders/$WO/completions" "$ASSETS" '{"laborHours":2,"evidenceRef":"SMOKE-EV-1"}'
+# P7 acceptance gate (F-2): the evidenceRef must be a REAL acceptance-evidence row —
+# capture one first (mirrors the amended P6 pinned fixture), then complete with its id
+EVCHECKSUM="$(printf '%s' "smoke-p6-acceptance-$RUN" | sha256sum | cut -d' ' -f1)"
+req POST "/api/v1/work-orders/$WO/acceptance-evidence" "$ASSETS" "{\"method\":\"Signature\",\"signerName\":\"Line Technician\",\"checksum\":\"$EVCHECKSUM\"}"
+expect_status 201 "acceptance evidence captured before closure (029 AC2)"
+EV=$(printf '%s' "$BODY" | jget 'j.data.id')
+req POST "/api/v1/work-orders/$WO/completions" "$ASSETS" "{\"laborHours\":2,\"evidenceRef\":\"$EV\"}"
 expect_status 200 "checker completes the work order"
 req GET "/api/v1/service-cases/$P6CASE" "$ASSETS"
 expect_status 200 "GET /service-cases/{id} derives the WO summary (029 AC3)"
@@ -604,7 +610,7 @@ expect_status 200 "checker approves P3 capitalization"
 # 051: transfer + as-of custody history (one negative per gate: missing date is a 400)
 req POST "/api/v1/assets/$FAP3/transfers" "$ASSETS" "{\"toLocationId\":\"LOC-B1\",\"effectiveAt\":\"$(date -u +%FT%TZ)\"}"
 expect_status 201 "POST /assets/{id}/transfers (effective-dated custody event)"
-req GET "/api/v1/assets/$FAP3/custody-as-of?date=$(date +%F)" "$ASSETS"
+req GET "/api/v1/assets/$FAP3/custody-as-of?date=$(date -u +%F)" "$ASSETS"
 expect_status 200 "GET /assets/{id}/custody-as-of (051 AC3 as-of report)"
 expect_json 'j.data.locationId' "LOC-B1" "as-of today returns the transferred-to location"
 req GET "/api/v1/assets/$FAP3/custody-as-of" "$ASSETS"
@@ -662,7 +668,7 @@ req POST "/api/v1/assets/$FAI3/capitalizations" "$ASSETS" "{\"sourceProjectId\":
 CAPI3=$(printf '%s' "$BODY" | jget 'j.data.event.id')
 req POST "/api/v1/assets/$FAI3/capitalizations/$CAPI3/approvals" "$ACHECK" '{}'
 expect_status 200 "checker approves insured-asset capitalization"
-req POST /api/v1/asset-insurance-policies "$ASSETS" "{\"assetId\":\"$FAI3\",\"policyNumber\":\"SMOKE-POL-$RUN\",\"provider\":\"Delta Insurance\",\"insuredValue\":500,\"valuationDate\":\"$(date +%F)\",\"effectiveFrom\":\"$(date +%F)\",\"effectiveTo\":null,\"coverageScope\":\"Full asset\"}" "Idempotency-Key: $RUN-aip"
+req POST /api/v1/asset-insurance-policies "$ASSETS" "{\"assetId\":\"$FAI3\",\"policyNumber\":\"SMOKE-POL-$RUN\",\"provider\":\"Delta Insurance\",\"insuredValue\":500,\"valuationDate\":\"$(date -u +%F)\",\"effectiveFrom\":\"$(date -u +%F)\",\"effectiveTo\":null,\"coverageScope\":\"Full asset\"}" "Idempotency-Key: $RUN-aip"
 expect_status 201 "POST /asset-insurance-policies (058 policy version)"
 req GET "/api/v1/assets/$FAI3/insurance" "$ASSETS"
 expect_status 200 "GET /assets/{id}/insurance (distinct labeled measures)"
