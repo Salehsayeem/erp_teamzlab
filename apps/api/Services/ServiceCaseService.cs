@@ -8,7 +8,7 @@ namespace Erp.Api.Services;
 // priority→hours mapping (plain clock); holiday calendars are deferred.
 public sealed class ServiceCaseService(
     IAssetsRepository cases, IIdentityRepository identities, INumberSeries numbers,
-    IAuditRepository audit, EntityContext ec) : IServiceCaseService
+    IAuditRepository audit, IWorkOrderService workOrders, EntityContext ec) : IServiceCaseService
 {
     // ERP-ASSETS-024 AC1: forward flow plus reopen from Resolved; Closed is terminal
     private static readonly IReadOnlyDictionary<CaseStatus, CaseStatus[]> Legal = new Dictionary<CaseStatus, CaseStatus[]>
@@ -115,6 +115,22 @@ public sealed class ServiceCaseService(
     // ERP-ASSETS-037: breach flag derived per read — DueAt passed while the case is still open
     private static string? BreachState(ServiceCase c, DateTimeOffset now) =>
         c.Status is not (CaseStatus.Resolved or CaseStatus.Closed) && c.DueAt < now ? "Breached" : null;
+
+    // ASSETS-deep P6 (029 AC3): the WO summary is derived from the work_orders table on read —
+    // status changes never overwrite the case row or its history.
+    public (object? data, string? code, string? message) Detail(string caseId)
+    {
+        var serviceCase = cases.FindCase(caseId);
+        if (serviceCase is null) return (null, "CASE_NOT_FOUND", "Service case not found.");
+        var summary = workOrders.SummaryForCase(caseId);
+        var c = serviceCase;
+        return (new
+        {
+            c.Id, c.Title, c.Channel, c.RequesterId, c.Priority, status = c.Status.ToString(),
+            c.AssignedTo, c.DueAt, c.ResolutionCode, breachState = BreachState(c, DateTimeOffset.UtcNow),
+            c.CreatedBy, c.CreatedAt, woSummary = summary,
+        }, null, null);
+    }
 
     private static object Proj(ServiceCase c, string? breachState) => new
     {

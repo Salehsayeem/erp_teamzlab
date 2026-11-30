@@ -182,6 +182,35 @@ public class ErpDbContext(DbContextOptions<ErpDbContext> options) : DbContext(op
     public DbSet<ProjectCurrencyConversion> ProjectCurrencyConversions => Set<ProjectCurrencyConversion>();
     public DbSet<ProjectChangeRequest> ProjectChangeRequests => Set<ProjectChangeRequest>();
     public DbSet<ServiceCase> ServiceCases => Set<ServiceCase>();
+
+    // ASSETS-deep P6 — service backbone (021/022/025/026/027/028/029/030/033/037)
+    public DbSet<ServiceOffering> ServiceOfferings => Set<ServiceOffering>();
+    public DbSet<InstalledBaseAsset> InstalledBaseAssets => Set<InstalledBaseAsset>();
+    public DbSet<EntitlementRule> EntitlementRules => Set<EntitlementRule>();
+    public DbSet<EntitlementResult> EntitlementResults => Set<EntitlementResult>();
+    public DbSet<SlaCalendar> SlaCalendars => Set<SlaCalendar>();
+    public DbSet<SlaCalendarInstance> SlaInstances => Set<SlaCalendarInstance>();
+    public DbSet<SlaPause> SlaPauses => Set<SlaPause>();
+    public DbSet<ServiceRoute> ServiceRoutes => Set<ServiceRoute>();
+    public DbSet<WorkOrder> WorkOrders => Set<WorkOrder>();
+    public DbSet<TechnicianProfile> TechnicianProfiles => Set<TechnicianProfile>();
+    public DbSet<TechnicianAppointment> TechnicianAppointments => Set<TechnicianAppointment>();
+    public DbSet<ServiceTaxonomyCode> ServiceTaxonomyCodes => Set<ServiceTaxonomyCode>();
+    public DbSet<ServiceEscalation> ServiceEscalations => Set<ServiceEscalation>();
+
+    // ASSETS-deep P7 — field ops, evidence, notifications, billing prep, PM
+    public DbSet<WoPartTransaction> WoPartTransactions => Set<WoPartTransaction>();
+    public DbSet<WoLaborLine> WoLaborLines => Set<WoLaborLine>();
+    public DbSet<WoExpenseLine> WoExpenseLines => Set<WoExpenseLine>();
+    public DbSet<ServiceCaseNote> ServiceCaseNotes => Set<ServiceCaseNote>();
+    public DbSet<ServiceNotificationLog> ServiceNotificationLogs => Set<ServiceNotificationLog>();
+    public DbSet<ServiceNotificationPreference> ServiceNotificationPreferences => Set<ServiceNotificationPreference>();
+    public DbSet<FieldSyncBatch> FieldSyncBatches => Set<FieldSyncBatch>();
+    public DbSet<FieldSyncConflict> FieldSyncConflicts => Set<FieldSyncConflict>();
+    public DbSet<WoChargeCandidate> WoChargeCandidates => Set<WoChargeCandidate>();
+    public DbSet<WoAcceptanceEvidence> WoAcceptanceEvidence => Set<WoAcceptanceEvidence>();
+    public DbSet<PmPlan> PmPlans => Set<PmPlan>();
+    public DbSet<PmGeneration> PmGenerations => Set<PmGeneration>();
     public DbSet<Employment> Employments => Set<Employment>();
     public DbSet<CompensationEvent> CompensationEvents => Set<CompensationEvent>();
     public DbSet<TimeEntry> TimeEntries => Set<TimeEntry>();
@@ -280,6 +309,8 @@ public class ErpDbContext(DbContextOptions<ErpDbContext> options) : DbContext(op
         ConfigurePeopleDeferred(mb);
         ConfigureFinance(mb);
         ConfigureAssets(mb);
+        ConfigureServiceBackbone(mb);
+        ConfigureServiceFieldOps(mb);
         ConfigureIdentity(mb);
         ConfigurePlatform(mb);
         ConfigureSequences(mb);
@@ -2970,6 +3001,243 @@ public class ErpDbContext(DbContextOptions<ErpDbContext> options) : DbContext(op
         });
     }
 
+    // ASSETS-deep P6 — service backbone tables (021/022/025/026/027/028/029/030/033/037).
+    // JSON list/dict columns convert to text (Population precedent); WorkOrder.Status is the
+    // EF concurrency token behind the approval-class completion flip.
+    private static void ConfigureServiceBackbone(ModelBuilder mb)
+    {
+        mb.Entity<ServiceOffering>(e =>
+        {
+            e.ToTable("service_offerings");
+            e.HasKey(x => x.Id);
+            e.HasIndex(x => new { x.TenantId, x.LegalEntityId });
+            e.HasIndex(x => new { x.TenantId, x.LegalEntityId, x.Code, x.Version }).IsUnique();
+            e.Property(x => x.Channels).HasConversion(
+                v => JsonSerializer.Serialize(v, (JsonSerializerOptions?)null),
+                v => JsonSerializer.Deserialize<List<string>>(v, (JsonSerializerOptions?)null) ?? new List<string>());
+        });
+
+        mb.Entity<InstalledBaseAsset>(e =>
+        {
+            e.ToTable("installed_base_assets");
+            e.HasKey(x => x.Id);
+            e.HasIndex(x => new { x.TenantId, x.LegalEntityId });
+            e.HasIndex(x => new { x.TenantId, x.LegalEntityId, x.Serial }).IsUnique(); // default entity scope
+            e.HasIndex(x => x.AccountId);
+        });
+
+        mb.Entity<EntitlementRule>(e =>
+        {
+            e.ToTable("entitlement_rules");
+            e.HasKey(x => x.Id);
+            e.HasIndex(x => new { x.TenantId, x.LegalEntityId });
+            e.HasIndex(x => new { x.TenantId, x.LegalEntityId, x.AccountId });
+            e.HasIndex(x => x.EffectiveFrom);
+        });
+
+        mb.Entity<EntitlementResult>(e =>
+        {
+            e.ToTable("entitlement_results");
+            e.HasKey(x => x.Id);
+            e.HasIndex(x => new { x.TenantId, x.LegalEntityId });
+            e.HasIndex(x => new { x.TenantId, x.LegalEntityId, x.AccountId });
+        });
+
+        mb.Entity<SlaCalendar>(e =>
+        {
+            e.ToTable("sla_calendars");
+            e.HasKey(x => x.Id);
+            e.HasIndex(x => new { x.TenantId, x.LegalEntityId });
+        });
+
+        mb.Entity<SlaCalendarInstance>(e =>
+        {
+            e.ToTable("sla_calendar_instances");
+            e.HasKey(x => x.Id);
+            e.HasIndex(x => new { x.TenantId, x.LegalEntityId });
+            e.HasIndex(x => new { x.TenantId, x.LegalEntityId, x.CaseId, x.Clock }); // pause/resume reconciliation reads
+            e.HasIndex(x => x.CalendarId);
+        });
+
+        mb.Entity<SlaPause>(e =>
+        {
+            e.ToTable("sla_pauses");
+            e.HasKey(x => x.Id);
+            e.HasIndex(x => new { x.TenantId, x.LegalEntityId, x.CaseId, x.Clock });
+        });
+
+        mb.Entity<ServiceRoute>(e =>
+        {
+            e.ToTable("service_routes");
+            e.HasKey(x => x.Id);
+            e.HasIndex(x => new { x.TenantId, x.LegalEntityId });
+            e.HasIndex(x => new { x.TenantId, x.LegalEntityId, x.CaseId });
+        });
+
+        mb.Entity<WorkOrder>(e =>
+        {
+            e.ToTable("work_orders");
+            e.HasKey(x => x.Id);
+            e.HasIndex(x => new { x.TenantId, x.LegalEntityId });
+            e.HasIndex(x => new { x.TenantId, x.LegalEntityId, x.CaseId, x.SourceLink }).IsUnique(); // conversion idempotency (029)
+            e.HasIndex(x => x.CaseId);
+            e.Property(x => x.Status).IsConcurrencyToken(); // double-completion race (swo:approve)
+        });
+
+        mb.Entity<TechnicianProfile>(e =>
+        {
+            e.ToTable("technician_profiles");
+            e.HasKey(x => new { x.TechnicianId, x.TenantId, x.LegalEntityId });
+            e.Property(x => x.Skills).HasConversion(
+                v => JsonSerializer.Serialize(v, (JsonSerializerOptions?)null),
+                v => JsonSerializer.Deserialize<List<string>>(v, (JsonSerializerOptions?)null) ?? new List<string>());
+        });
+
+        mb.Entity<TechnicianAppointment>(e =>
+        {
+            e.ToTable("technician_appointments");
+            e.HasKey(x => x.Id);
+            e.HasIndex(x => new { x.TenantId, x.LegalEntityId });
+            e.HasIndex(x => x.TechnicianId); // overlap/capacity scans (030 AC2)
+            e.HasIndex(x => x.WorkOrderId);
+        });
+
+        mb.Entity<ServiceTaxonomyCode>(e =>
+        {
+            e.ToTable("service_taxonomy_codes");
+            e.HasKey(x => x.Id);
+            e.HasIndex(x => new { x.TenantId, x.LegalEntityId, x.Code, x.Kind }).IsUnique();
+        });
+
+        mb.Entity<ServiceEscalation>(e =>
+        {
+            e.ToTable("service_escalations");
+            e.HasKey(x => x.Id);
+            e.HasIndex(x => new { x.TenantId, x.LegalEntityId, x.CaseId, x.StepId }).IsUnique(); // exactly-once (037 AC1)
+        });
+    }
+
+    // ASSETS-deep P7 — field ops/evidence/notifications/billing-prep/PM tables. Scope indexes
+    // mirror the P6 backbone; the WO-side part/labor/evidence tables all key their work order
+    // (the quantity authority stays the INVENTORY stock ledger — consumed, never duplicated).
+    private static void ConfigureServiceFieldOps(ModelBuilder mb)
+    {
+        mb.Entity<WoPartTransaction>(e =>
+        {
+            e.ToTable("wo_part_transactions");
+            e.HasKey(x => x.Id);
+            e.HasIndex(x => new { x.TenantId, x.LegalEntityId });
+            e.HasIndex(x => new { x.TenantId, x.LegalEntityId, x.WorkOrderId });
+            e.HasIndex(x => new { x.TenantId, x.LegalEntityId, x.LocationId, x.ItemSku, x.Kind, x.Status }); // open-reservation availability scans (031 AC1)
+            // F-1: Status + Qty tokens serialize the issue/return pair — a second racer's
+            // UPDATE matches 0 rows and 409s instead of double-consuming the reservation
+            // (Qty covers the partial-issue path where Status stays Reserved)
+            e.Property(x => x.Status).IsConcurrencyToken();
+            e.Property(x => x.Qty).IsConcurrencyToken();
+        });
+
+        mb.Entity<WoLaborLine>(e =>
+        {
+            e.ToTable("wo_labor_lines");
+            e.HasKey(x => x.Id);
+            e.HasIndex(x => new { x.TenantId, x.LegalEntityId });
+            e.HasIndex(x => new { x.TenantId, x.LegalEntityId, x.WorkOrderId });
+            e.HasIndex(x => x.TechnicianId); // overlap scans span work orders (032 AC1)
+            e.Property(x => x.Status).IsConcurrencyToken(); // double-approval race
+        });
+
+        mb.Entity<WoExpenseLine>(e =>
+        {
+            e.ToTable("wo_expense_lines");
+            e.HasKey(x => x.Id);
+            e.HasIndex(x => new { x.TenantId, x.LegalEntityId });
+            e.HasIndex(x => new { x.TenantId, x.LegalEntityId, x.WorkOrderId });
+            e.Property(x => x.Status).IsConcurrencyToken();
+        });
+
+        mb.Entity<ServiceCaseNote>(e =>
+        {
+            e.ToTable("service_case_notes");
+            e.HasKey(x => x.Id);
+            e.HasIndex(x => new { x.TenantId, x.LegalEntityId });
+            e.HasIndex(x => new { x.TenantId, x.LegalEntityId, x.CaseId }); // per-case reads (034 AC1)
+        });
+
+        mb.Entity<ServiceNotificationLog>(e =>
+        {
+            e.ToTable("service_notification_log");
+            e.HasKey(x => x.Id);
+            e.HasIndex(x => new { x.TenantId, x.LegalEntityId });
+            e.HasIndex(x => new { x.TenantId, x.LegalEntityId, x.CaseId });
+            e.HasIndex(x => new { x.TenantId, x.LegalEntityId, x.RecipientId }); // preference/opt-out audits (035)
+        });
+
+        // natural key = recipient (technician-profile precedent — no doc sequence)
+        mb.Entity<ServiceNotificationPreference>(e =>
+        {
+            e.ToTable("service_notification_preferences");
+            e.HasKey(x => new { x.RecipientId, x.TenantId, x.LegalEntityId });
+            e.Property(x => x.Channels).HasConversion(
+                v => JsonSerializer.Serialize(v, (JsonSerializerOptions?)null),
+                v => JsonSerializer.Deserialize<List<string>>(v, (JsonSerializerOptions?)null) ?? new List<string>());
+            e.Property(x => x.OptedOutEvents).HasConversion(
+                v => JsonSerializer.Serialize(v, (JsonSerializerOptions?)null),
+                v => JsonSerializer.Deserialize<List<string>>(v, (JsonSerializerOptions?)null) ?? new List<string>());
+        });
+
+        mb.Entity<FieldSyncBatch>(e =>
+        {
+            e.ToTable("field_sync_batches");
+            e.HasKey(x => x.Id);
+            e.HasIndex(x => new { x.TenantId, x.LegalEntityId });
+            e.HasIndex(x => x.DeviceId); // worklist reads (036)
+        });
+
+        // receipt/conflict rows: unique clientMutationId IS the at-most-once ledger (036 AC1)
+        mb.Entity<FieldSyncConflict>(e =>
+        {
+            e.ToTable("field_sync_conflicts");
+            e.HasKey(x => x.Id);
+            e.HasIndex(x => new { x.TenantId, x.LegalEntityId, x.ClientMutationId }).IsUnique();
+            e.HasIndex(x => new { x.TenantId, x.LegalEntityId, x.EntityType, x.EntityId });
+        });
+
+        mb.Entity<WoChargeCandidate>(e =>
+        {
+            e.ToTable("wo_charge_candidates");
+            e.HasKey(x => x.Id);
+            e.HasIndex(x => new { x.TenantId, x.LegalEntityId });
+            // duplicate processing never duplicates (038 AC3)
+            e.HasIndex(x => new { x.TenantId, x.LegalEntityId, x.WorkOrderId, x.SourceEntryType, x.SourceEntryId }).IsUnique();
+        });
+
+        mb.Entity<WoAcceptanceEvidence>(e =>
+        {
+            e.ToTable("wo_acceptance_evidence");
+            e.HasKey(x => x.Id);
+            e.HasIndex(x => new { x.TenantId, x.LegalEntityId });
+            e.HasIndex(x => new { x.TenantId, x.LegalEntityId, x.WorkOrderId }); // closure-gate reads (039 AC1)
+        });
+
+        mb.Entity<PmPlan>(e =>
+        {
+            e.ToTable("pm_plans");
+            e.HasKey(x => x.Id);
+            e.HasIndex(x => new { x.TenantId, x.LegalEntityId });
+            e.HasIndex(x => new { x.TenantId, x.LegalEntityId, x.InstalledBaseAssetId });
+        });
+
+        // (plan, cycle) uniqueness is enforced by the generation service (flagged-review rows
+        // may share a cycle by design); WO SourceLink + MF7 sourceEventId carry the exactly-once
+        mb.Entity<PmGeneration>(e =>
+        {
+            e.ToTable("pm_generations");
+            e.HasKey(x => x.Id);
+            e.HasIndex(x => new { x.TenantId, x.LegalEntityId, x.PlanId, x.Cycle });
+            e.HasIndex(x => new { x.TenantId, x.LegalEntityId, x.WorkOrderId });
+        });
+    }
+
     private static void ConfigureIdentity(ModelBuilder mb)
     {
         // users and roles keep their record shape — tenant scope is shadow columns (task-2 §2:
@@ -3108,7 +3376,20 @@ public class ErpDbContext(DbContextOptions<ErpDbContext> options) : DbContext(op
                      // (pms), billing requests (pbr), rate cards (prc), T&M runs (tbr) and
                      // charge lines (tcl — NOT tmc, taken by MFG counters), revrec batches
                      // (rrb), currency conversions (pcc) — no seeds, so all start at 1
-                     "pms", "pbr", "prc", "tbr", "tcl", "rrb", "pcc" })
+                     "pms", "pbr", "prc", "tbr", "tcl", "rrb", "pcc",
+                     // ASSETS-deep P6 (AddAssetsDeepP6): offerings (sof), installed base (iba),
+                     // entitlements (ent — rules + results), SLA family (slc — calendars,
+                     // instances, pauses), routes (srt), work orders (swo), technician
+                     // appointments (tap; profiles key on the worker id, no sequence), taxonomy
+                     // (stc), escalations (sec) — no seeds, so all start at 1
+                     "sof", "iba", "ent", "slc", "srt", "swo", "tap", "stc", "sec",
+                     // ASSETS-deep P7 (AddAssetsDeepP7): part transactions (wpt), labor lines
+                     // (wll), expense lines (wel), field-sync batches (fsb; conflict/receipt
+                     // rows key on the client mutation id, preferences on the recipient id —
+                     // no sequence), case notes (scno — scn/scr are taken), notification log
+                     // (snl), charge candidates (wcc), acceptance evidence (wae), PM plans
+                     // (pmp) + generations (pmg) — no seeds, so all start at 1
+                     "wpt", "wll", "wel", "fsb", "scno", "snl", "wcc", "wae", "pmp", "pmg" })
             mb.HasSequence<long>($"doc_{prefix}");
         mb.HasSequence<long>("doc_a", s => s.StartsAt(2));
         mb.HasSequence<long>("doc_fxr", s => s.StartsAt(3));
