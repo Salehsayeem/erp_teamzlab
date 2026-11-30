@@ -425,3 +425,98 @@ expect_status 200 "GET /assets/{id}/timeline (054 read-projection)"
 expect_json "Array.isArray(j.data.maintenance) && Array.isArray(j.data.links)" "true" "timeline carries maintenance + links arrays"
 req GET /api/v1/asset-count-campaigns "$AMAKER"
 expect_status 200 "GET /asset-count-campaigns (maker role reads campaigns)"
+
+say "ASSETS-deep P6: service backbone — offerings, entitlements, SLA calendar, routing, work orders, dispatch, taxonomy, escalations (021-033)"
+# section-scoped P6 block — textual union with the P1/P2 blocks above (fresh offerings/calendar/
+# cases/WOs only). Maker/checker pairing: U-005 (R-ASSETS) writes and approves; U-016 (R-ASSETS2,
+# maker-only) reads/writes but is 403 on the cases:approve (escalations) and swo:approve
+# (completions) gates.
+req POST /api/v1/service-offerings "$ASSETS" "{\"code\":\"SMOKE-SOF-$RUN\",\"name\":\"Smoke Field Repair\",\"version\":1,\"category\":\"Repair\",\"channels\":[\"Web\"],\"defaultPriority\":\"High\",\"effectiveFrom\":\"2026-01-01T00:00:00Z\"}"
+expect_status 201 "POST /service-offerings (catalog maintenance, 021)"
+SOF=$(printf '%s' "$BODY" | jget 'j.data.id')
+req GET "/api/v1/service-offerings/resolve?channel=Web&category=Repair&code=SMOKE-SOF-$RUN" "$ASSETS"
+expect_status 200 "GET /service-offerings/resolve returns the active version (021 AC1)"
+req POST "/api/v1/service-offerings/$SOF/retirements" "$ASSETS" '{}'
+expect_status 200 "POST /service-offerings/{id}/retirements (021 AC2)"
+req GET "/api/v1/service-offerings/resolve?channel=Web&category=Repair&code=SMOKE-SOF-$RUN" "$ASSETS"
+expect_status 409 "resolve of a retired offering hits the inactive-offering exception (021 AC2)"
+req GET /api/v1/service-offerings "$AMAKER"
+expect_status 200 "GET /service-offerings keeps the retired row visible (history)"
+
+req POST /api/v1/entitlement-rules "$ASSETS" "{\"contractId\":\"SMOKE-CTR-$RUN\",\"contractVersion\":1,\"accountId\":\"SMOKE-ACC-$RUN\",\"precedence\":2,\"effectiveFrom\":\"2026-01-01T00:00:00Z\"}"
+expect_status 201 "POST /entitlement-rules"
+req POST /api/v1/entitlement-determinations "$ASSETS" "{\"accountId\":\"SMOKE-ACC-$RUN\",\"at\":\"2026-06-01T00:00:00Z\"}"
+expect_status 200 "POST /entitlement-determinations selects by precedence (025 AC1)"
+expect_json 'j.data.coverage' "Covered" "determination reports Covered with the selection"
+expect_json 'j.data.selectedContractId' "SMOKE-CTR-$RUN" "determination names the selected contract (025 AC3)"
+req POST /api/v1/entitlement-determinations "$ASSETS" "{\"accountId\":\"SMOKE-ACC-OTHER-$RUN\",\"at\":\"2026-06-01T00:00:00Z\"}"
+expect_status 200 "out-of-coverage stays serviceable"
+expect_json 'j.data.excludedFromCoveredBilling' "true" "out-of-coverage flagged, excluded from covered billing (025 AC2)"
+
+req POST /api/v1/sla-calendars "$ASSETS" "{\"code\":\"SMOKE-SLC-$RUN\",\"name\":\"Smoke Calendar\",\"timeZone\":\"UTC\",\"intervals\":[{\"days\":[0,1,2,3,4,5,6],\"start\":\"09:00\",\"end\":\"17:00\"}],\"holidays\":[],\"targets\":{\"high\":8,\"medium\":16,\"low\":24}}"
+expect_status 201 "POST /sla-calendars (target-rule config, 026)"
+SLC=$(printf '%s' "$BODY" | jget 'j.data.id')
+req POST /api/v1/service-cases "$ASSETS" "{\"title\":\"Smoke P6 case\",\"channel\":\"Web\",\"requesterId\":\"$ACHECK\",\"priority\":\"High\"}"
+expect_status 201 "POST /service-cases (P6 fixture)"
+P6CASE=$(printf '%s' "$BODY" | jget 'j.data.id')
+req POST "/api/v1/sla-calendars/$SLC/instances" "$ASSETS" "{\"caseId\":\"$P6CASE\",\"clock\":\"Resolution\",\"priority\":\"High\",\"startAt\":\"2027-03-12T16:00:00Z\"}"
+expect_status 201 "POST /sla-calendars/{id}/instances computes the business-time due instant"
+expect_json 'j.data.targetRuleVersion' "1" "SLA instance carries the target rule version (026 AC2)"
+req POST "/api/v1/service-cases/$P6CASE/pauses" "$ASSETS" "{\"reason\":\"customer-data\",\"startedAt\":\"2027-03-12T16:05:00Z\"}"
+expect_status 409 "pause in a non-waiting state is a state conflict (027 AC2)"
+req POST "/api/v1/service-cases/$P6CASE/transitions" "$ASSETS" '{"status":"InProgress","reason":"smoke"}'
+expect_status 200 "transition InProgress"
+req POST "/api/v1/service-cases/$P6CASE/transitions" "$ASSETS" '{"status":"Waiting","reason":"smoke"}'
+expect_status 200 "transition Waiting"
+req POST "/api/v1/service-cases/$P6CASE/pauses" "$ASSETS" "{\"reason\":\"customer-data\",\"startedAt\":\"2027-03-12T16:05:00Z\"}"
+expect_status 201 "POST /service-cases/{id}/pauses opens one bounded interval (027 AC1)"
+req POST "/api/v1/service-cases/$P6CASE/pauses" "$AMAKER" "{\"reason\":\"customer-data\",\"startedAt\":\"2027-03-12T16:06:00Z\"}"
+expect_status 409 "second pause while open is a conflict — intervals never overlap"
+req POST "/api/v1/service-cases/$P6CASE/resumes" "$AMAKER" "{\"reason\":\"customer-replied\",\"resumedAt\":\"2027-03-12T16:35:00Z\"}"
+expect_status 200 "POST /service-cases/{id}/resumes reconciles elapsed business time (027 AC3)"
+
+req POST /api/v1/work-orders "$ASSETS" "{\"caseId\":\"$P6CASE\",\"sourceLink\":\"SMOKE-WO1-$RUN\",\"title\":\"Smoke belt swap\",\"requiresLabor\":true,\"requiresParts\":false,\"requiresInspection\":false,\"requiresEvidence\":true}"
+expect_status 201 "POST /work-orders (swo:write, 029)"
+WO=$(printf '%s' "$BODY" | jget 'j.data.id')
+req POST /api/v1/work-orders "$ASSETS" "{\"caseId\":\"$P6CASE\",\"sourceLink\":\"SMOKE-WO1-$RUN\",\"title\":\"Smoke belt swap\",\"requiresLabor\":true,\"requiresParts\":false,\"requiresInspection\":false,\"requiresEvidence\":true}"
+expect_status 200 "conversion retry returns the EXISTING work order (029 edge)"
+req POST "/api/v1/work-orders/$WO/completions" "$AMAKER" '{"laborHours":2,"evidenceRef":"SMOKE-EV-1"}'
+expect_status 403 "maker-only role cannot complete a work order (swo:approve gate)"
+req POST "/api/v1/work-orders/$WO/completions" "$ASSETS" '{"laborHours":0,"evidenceRef":null}'
+expect_status 409 "completion blocked naming the mandatory gaps (029 AC2)"
+expect_json 'j.error.code' "WO_COMPLETION_BLOCKED" "block carries the machine-readable code"
+req POST "/api/v1/work-orders/$WO/completions" "$ASSETS" '{"laborHours":2,"evidenceRef":"SMOKE-EV-1"}'
+expect_status 200 "checker completes the work order"
+req GET "/api/v1/service-cases/$P6CASE" "$ASSETS"
+expect_status 200 "GET /service-cases/{id} derives the WO summary (029 AC3)"
+expect_json 'j.data.woSummary.completed' "1" "case summary counts the completed WO without overwriting history"
+
+req POST /api/v1/technician-profiles "$ASSETS" "{\"technicianId\":\"SMOKE-TECH-$RUN\",\"skills\":[\"Electrical\"],\"maxConcurrent\":1,\"unavailable\":[]}"
+expect_status 201 "POST /technician-profiles (030 capacity config)"
+req POST /api/v1/technician-assignments "$AMAKER" "{\"workOrderId\":\"$WO\",\"technicianId\":\"SMOKE-TECH-$RUN\",\"requiredSkills\":[\"Plumbing\"],\"windowStart\":\"2027-03-15T12:00:00Z\",\"windowEnd\":\"2027-03-15T14:00:00Z\"}"
+expect_status 409 "assignment without the mandatory skill is rejected (030 AC1)"
+req POST /api/v1/technician-assignments "$AMAKER" "{\"workOrderId\":\"$WO\",\"technicianId\":\"SMOKE-TECH-$RUN\",\"requiredSkills\":[\"Electrical\"],\"windowStart\":\"2027-03-15T12:00:00Z\",\"windowEnd\":\"2027-03-15T14:00:00Z\"}"
+expect_status 201 "swo:write dispatch books the appointment (030)"
+TAP=$(printf '%s' "$BODY" | jget 'j.data.id')
+req POST "/api/v1/technician-assignments/$TAP/reschedules" "$ASSETS" '{"windowStart":"2027-03-15T14:00:00Z","windowEnd":"2027-03-15T16:00:00Z"}'
+expect_status 200 "reschedule records the old and new window (030 AC3)"
+expect_json 'j.data.previousWindow.start' "2027-03-15T12:00:00+00:00" "previous window preserved"
+
+req POST /api/v1/service-taxonomy-codes "$ASSETS" "{\"code\":\"SMOKE-RES-$RUN\",\"kind\":\"Resolution\",\"description\":\"Smoke resolution\"}"
+expect_status 201 "POST /service-taxonomy-codes (033)"
+STC=$(printf '%s' "$BODY" | jget 'j.data.id')
+req POST "/api/v1/service-taxonomy-codes/$STC/retirements" "$ASSETS" '{}'
+expect_status 200 "POST /service-taxonomy-codes/{id}/retirements"
+req POST "/api/v1/service-cases/$P6CASE/resolutions" "$ASSETS" "{\"resolutionCode\":\"SMOKE-RES-$RUN\"}"
+expect_status 400 "new resolution with a retired KNOWN code is rejected (033 AC2)"
+expect_json 'j.error.code' "TAXONOMY_CODE_INVALID" "inactive codes are historical-only"
+
+req POST "/api/v1/service-cases/$P6CASE/escalations" "$AMAKER" '{"ruleVersion":1,"steps":[{"stepId":"SMOKE-S1","thresholdHours":0}]}'
+expect_status 403 "maker-only role cannot fire escalations (cases:approve gate)"
+req POST "/api/v1/service-cases/$P6CASE/escalations" "$ASSETS" '{"ruleVersion":1,"steps":[{"stepId":"SMOKE-S1","thresholdHours":0},{"stepId":"SMOKE-S2","thresholdHours":10000}]}'
+expect_status 200 "POST /service-cases/{id}/escalations evaluates the steps (037)"
+expect_json 'j.data.steps.find(s=>s.stepId==="SMOKE-S1").fired' "true" "crossed threshold fires"
+expect_json 'j.data.steps.find(s=>s.stepId==="SMOKE-S2").fired' "false" "uncrossed threshold does not fire"
+req POST "/api/v1/service-cases/$P6CASE/escalations" "$ASSETS" '{"ruleVersion":1,"steps":[{"stepId":"SMOKE-S1","thresholdHours":0}]}'
+expect_status 200 "re-evaluation is retained, not re-fired (037 AC1)"
+expect_json "j.data.steps.find(s=>s.stepId==='SMOKE-S1').notificationAttempts" "1" "exactly-once: one queued notification attempt"
