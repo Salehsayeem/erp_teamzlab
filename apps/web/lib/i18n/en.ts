@@ -3658,6 +3658,8 @@ export const en = {
     TAXONOMY_CODE_INVALID: "That taxonomy code is retired — historical records keep it, new selections need an active code.",
     TAXONOMY_CODE_DUPLICATE: "That taxonomy code already exists for this kind.",
     TAXONOMY_CODE_NOT_FOUND: "The taxonomy code was not found.",
+    NO_MATCHING_CONTRACT: "No active contract covers this request — serviceable but excluded from covered billing.",
+    PRECEDENCE_SELECTED: "Coverage resolved by the configured precedence rule; the selected contract is reported.",
     // people (HR & payroll)
     PERSON_DUPLICATE: "A person record with these details already exists.",
     WORKER_NOT_FOUND: "The worker was not found.",
