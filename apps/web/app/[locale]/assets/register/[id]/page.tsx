@@ -4,10 +4,10 @@ import { useCallback, useEffect, useState } from "react";
 import { useParams } from "next/navigation";
 import { getDictionary, isLocale, type Locale } from "@/lib/i18n";
 import {
-  fetchAsset, fetchBooks, fetchSchedules, fetchLifeReassessments,
+  fetchAsset, fetchBooks, fetchSchedules, fetchLifeReassessments, fetchTimeline,
   capitalizeAsset, approveCapitalization, transferAsset, impairAsset, approveImpairment,
   disposeAsset, approveDisposal, proposeLifeReassessment, approveLifeReassessment, createTaxProfile,
-  type Asset, type AssetBook, type AssetDetail, type BookSchedules, type LifeReassessment,
+  type Asset, type AssetBook, type AssetDetail, type AssetTimeline, type BookSchedules, type LifeReassessment,
 } from "@/lib/services/assets";
 import { fmtDate } from "@/lib/format";
 import { useAuth } from "@/hooks/useAuth";
@@ -33,6 +33,8 @@ export default function AssetDetailPage() {
   const [books, setBooks] = useState<AssetBook[] | null>(null);
   const [schedules, setSchedules] = useState<BookSchedules | null>(null);
   const [lras, setLras] = useState<LifeReassessment[] | null>(null);
+  const [timeline, setTimeline] = useState<AssetTimeline | null>(null);
+  const [timelineError, setTimelineError] = useState(false);
   const [activeBook, setActiveBook] = useState<string>("");
   const [phase, setPhase] = useState<Phase>("loading");
   const [banner, setBanner] = useState<string | null>(null);
@@ -63,12 +65,15 @@ export default function AssetDetailPage() {
     setBooks(b.data);
     const firstBook = b.data[0]?.code ?? "";
     setActiveBook((prev) => prev || firstBook);
-    const [s, l] = await Promise.all([
+    const [s, l, tl] = await Promise.all([
       fetchSchedules(token, id, (activeBook || firstBook) || undefined),
       fetchLifeReassessments(token, id),
+      fetchTimeline(token, id),
     ]);
     setSchedules(s.ok ? s.data : null);
     setLras(l.ok ? l.data : []);
+    if (tl.ok) { setTimeline(tl.data); setTimelineError(false); }
+    else { setTimeline(null); setTimelineError(true); }
     setPhase("success");
   }, [token, id, activeBook]);
 
@@ -292,11 +297,62 @@ export default function AssetDetailPage() {
           <ul>
             {(detail?.events ?? []).map((e) => (
               <li key={e.id}>
-                <span className="mono">{fmtDate(e.at, locale)}</span> · {e.eventType} · <span className="mono">{e.amount.toFixed(2)}</span> · {e.state}
+                <span className="mono">{fmtDate(e.at, locale)}</span> · {(a.eventTypes as Record<string, string>)[e.eventType] ?? e.eventType} · <span className="mono">{e.amount.toFixed(2)}</span> · {(t.common.status as Record<string, string>)[e.state] ?? e.state}
                 {e.journalId ? ` · ${a.journal}: ${e.journalId}` : ""}
               </li>
             ))}
           </ul>
+        )}
+      </section>
+      <section className="card">
+        <h2 className="t-title">{a.maintenance}</h2>
+        {timelineError ? (
+          <p className="banner" role="alert">
+            {t.assets.register.loadFailed}{" "}
+            <Button small variant="secondary" onClick={() => void load()}>{t.common.retry}</Button>
+          </p>
+        ) : timeline === null ? (
+          <LoadingSkeleton rows={2} label={t.common.loading} />
+        ) : (
+          <div className="stack">
+            {timeline.maintenance.length === 0 ? <EmptyState title={a.maintenanceEmpty} /> : (
+              <Table
+                caption={a.maintenance}
+                rows={timeline.maintenance}
+                columns={[
+                  { key: "id", label: t.assets.register.columns.id, mono: true, render: (m) => m.id },
+                  { key: "window", label: a.window, mono: true, render: (m) => `${fmtDate(m.windowStart, locale)} → ${fmtDate(m.windowEnd, locale)}` },
+                  { key: "resourceCode", label: a.resource, mono: true, render: (m) => m.resourceCode },
+                  { key: "status", label: a.status, render: (m) => (
+                    <Badge tone={m.status === "Exception" ? "danger" : "muted"}>
+                      {(a.maintenanceStatuses as Record<string, string>)[m.status] ?? m.status}
+                    </Badge>
+                  ) },
+                  { key: "reason", label: a.reason, render: (m) => m.reason ?? "—" },
+                ]}
+              />
+            )}
+            <h3 className="t-title">{a.linksTitle}</h3>
+            {timeline.links.length === 0 ? <EmptyState title={a.linksEmpty} /> : (
+              <Table
+                caption={a.linksTitle}
+                rows={timeline.links}
+                columns={[
+                  { key: "id", label: t.assets.register.columns.id, mono: true, render: (l) => l.id },
+                  { key: "maintenanceEventId", label: a.resource, mono: true, render: (l) => l.maintenanceEventId },
+                  { key: "treatment", label: a.treatment, render: (l) => (a.linkTreatments as Record<string, string>)[l.treatment] ?? l.treatment },
+                  { key: "classification", label: a.classification, render: (l) => (
+                    <Badge tone={l.classification === "capitalized" ? "success" : "muted"}>
+                      {(a.linkClassifications as Record<string, string>)[l.classification] ?? l.classification}
+                    </Badge>
+                  ) },
+                  { key: "reason", label: a.reason, render: (l) => l.unlinkedAt
+                    ? <span className="t-caption">{a.unlinked}: {l.unlinkReason ?? ""}</span>
+                    : l.reason ?? "—" },
+                ]}
+              />
+            )}
+          </div>
         )}
       </section>
       <Modal open={mode !== "idle"} onClose={() => setMode("idle")} title={a.actions} closeLabel={t.common.cancel} busy={busy}>
