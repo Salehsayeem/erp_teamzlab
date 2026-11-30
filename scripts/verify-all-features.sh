@@ -383,3 +383,36 @@ expect_status 200 "checker approves disposal (terminal, schedules stop)"
 req GET "/api/v1/assets/$FA/schedules?book=CORPORATE" "$ASSETS"
 expect_status 200 "GET schedules after disposal"
 expect_json "(j.data.lines.every(l=>l.posted)||false)" "true" "only posted lines survive the disposal cutoff (047 AC3)"
+
+say "ASSETS-deep P2: capitalization lines, count campaigns, timeline (043/044ext/045/052/054)"
+# section-scoped P2 block — textual union with the P1 block above (fresh asset + campaign only).
+req POST /api/v1/assets "$ASSETS" "{\"tag\":\"SMOKE-FAP2-$RUN\",\"serial\":\"SMOKE-SN2-$RUN\",\"name\":\"Smoke Asset P2\",\"category\":\"Equipment\",\"cost\":100,\"locationId\":\"LOC-A1\"}"
+expect_status 201 "POST /assets (P2 draft)"
+FAP2=$(printf '%s' "$BODY" | jget 'j.data.id')
+req POST "/api/v1/assets/$FAP2/capitalizations" "$ASSETS" "{\"sourceProjectId\":null,\"amount\":100}" "Idempotency-Key: $RUN-cap2"
+expect_status 201 "POST /assets/{id}/capitalizations (P2 asset to active)"
+CAPEVT2=$(printf '%s' "$BODY" | jget 'j.data.event.id')
+req POST "/api/v1/assets/$FAP2/capitalizations/$CAPEVT2/approvals" "$ACHECK" '{}'
+expect_status 200 "checker approves P2 capitalization"
+req POST /api/v1/asset-count-campaigns "$ASSETS" "{\"name\":\"Smoke Count $RUN\",\"snapshotDate\":\"$(date +%F)\"}" "Idempotency-Key: $RUN-ccm"
+expect_status 201 "POST /asset-count-campaigns (snapshot population)"
+CCM=$(printf '%s' "$BODY" | jget 'j.data.id')
+expect_json 'j.data.populationSize >= 1' "true" "campaign snapshots its population (052 AC1)"
+req POST "/api/v1/asset-count-campaigns/$CCM/scans" "$ASSETS" "{\"assetId\":\"$FAP2\",\"countedLocationId\":\"LOC-A1\"}"
+expect_status 201 "POST /asset-count-campaigns/{id}/scans"
+req POST "/api/v1/asset-count-campaigns/$CCM/scans" "$ASSETS" "{\"assetId\":\"$FAP2\",\"countedLocationId\":\"LOC-A1\"}"
+expect_status 200 "re-scan of the same tag is a flagged duplicate, not an error (052 AC2)"
+expect_json 'j.data.duplicate' "true" "duplicate scan flagged without double counting"
+req POST "/api/v1/asset-count-campaigns/$CCM/reconciliations" "$ASSETS" '{}'
+expect_status 201 "POST /asset-count-campaigns/{id}/reconciliations (proposes, never overwrites)"
+req POST "/api/v1/asset-count-campaigns/$CCM/reconciliations/approvals" "$AMAKER" '{}'
+expect_status 403 "maker-only role cannot approve reconciliation (assets:approve gate)"
+req POST "/api/v1/asset-count-campaigns/$CCM/reconciliations/approvals" "$ACHECK" '{}'
+expect_status 200 "checker approves reconciliation (ratifies proposals, register untouched)"
+req POST "/api/v1/asset-count-campaigns/$CCM/reconciliations/approvals" "$ACHECK" '{}'
+expect_status 409 "second reconciliation approval is a state conflict"
+req GET "/api/v1/assets/$FAP2/timeline" "$ASSETS"
+expect_status 200 "GET /assets/{id}/timeline (054 read-projection)"
+expect_json "Array.isArray(j.data.maintenance) && Array.isArray(j.data.links)" "true" "timeline carries maintenance + links arrays"
+req GET /api/v1/asset-count-campaigns "$AMAKER"
+expect_status 200 "GET /asset-count-campaigns (maker role reads campaigns)"

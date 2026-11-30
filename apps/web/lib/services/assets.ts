@@ -247,3 +247,124 @@ export function createTaxProfile(
     `/api/v1/assets/${encodeURIComponent(assetId)}/tax-profiles`,
     { method: "POST", body, token, headers: idempotencyKey ? { "Idempotency-Key": idempotencyKey } : undefined });
 }
+
+// --- P2: count campaigns (052) + maintenance timeline (054) ------------------
+
+export type CountCampaign = {
+  id: string;
+  name: string;
+  locationId: string | null;
+  snapshotDate: string;
+  populationSize: number;
+  scanCount: number;
+  duplicateScans: number;
+  status: string;
+  proposedBy: string | null;
+  proposedAt: string | null;
+  approvedBy: string | null;
+  approvedAt: string | null;
+  createdBy: string;
+  createdAt: string;
+};
+
+export type CountScan = {
+  id: string;
+  assetId: string;
+  countedLocationId: string | null;
+  note: string | null;
+  scannedBy: string;
+  at: string;
+};
+
+export type ReconOutcome = {
+  assetId: string;
+  outcome: string;
+  expectedLocation: string | null;
+  scannedLocation: string | null;
+  proposedLocationId: string | null;
+};
+
+// relocate carries from/to locations, investigate carries a reason (api unions the two shapes)
+export type ReconProposal = {
+  type: string;
+  assetId: string;
+  fromLocationId?: string | null;
+  toLocationId?: string | null;
+  reason?: string | null;
+};
+
+export type CountRecon = {
+  outcomes: ReconOutcome[];
+  proposals: ReconProposal[];
+  duplicateScans: number;
+  snapshotDate: string;
+  proposedBy: string;
+  proposedAt: string;
+};
+
+export type CampaignDetail = { campaign: CountCampaign; scans: CountScan[]; recon: CountRecon | null };
+
+export type MaintenanceRow = {
+  id: string;
+  sourceEventId: string;
+  revision: number;
+  resourceCode: string;
+  windowStart: string;
+  windowEnd: string;
+  status: string;
+  reason: string | null;
+};
+
+export type TimelineLink = {
+  id: string;
+  maintenanceEventId: string;
+  treatment: string;
+  capitalizationEventId: string | null;
+  reason: string | null;
+  unlinkedAt: string | null;
+  unlinkReason: string | null;
+  classification: string;
+  createdBy: string;
+  createdAt: string;
+};
+
+export type AssetTimeline = {
+  assetId: string;
+  events: AssetEvent[];
+  maintenance: MaintenanceRow[];
+  links: TimelineLink[];
+};
+
+export function fetchCountCampaigns(token: string) {
+  return apiFetch<CountCampaign[]>("/api/v1/asset-count-campaigns", { token });
+}
+export function fetchCountCampaign(token: string, id: string) {
+  return apiFetch<CampaignDetail>(`/api/v1/asset-count-campaigns/${encodeURIComponent(id)}`, { token });
+}
+export function createCountCampaign(
+  token: string,
+  body: { name: string; snapshotDate: string; locationId?: string },
+  idempotencyKey?: string,
+) {
+  return apiFetch<CountCampaign>("/api/v1/asset-count-campaigns", {
+    method: "POST", body, token, headers: idempotencyKey ? { "Idempotency-Key": idempotencyKey } : undefined,
+  });
+}
+export function scanCountCampaign(token: string, id: string, body: { assetId: string; countedLocationId?: string; note?: string }) {
+  return apiFetch<{ scan: CountScan; duplicate: boolean }>(
+    `/api/v1/asset-count-campaigns/${encodeURIComponent(id)}/scans`,
+    { method: "POST", body, token });
+}
+export function reconcileCountCampaign(token: string, id: string) {
+  return apiFetch<CountRecon>(`/api/v1/asset-count-campaigns/${encodeURIComponent(id)}/reconciliations`, {
+    method: "POST", body: {}, token,
+  });
+}
+export function approveCountReconciliation(token: string, id: string) {
+  return apiFetch<{ campaignId: string; status: string; recon: CountRecon | null }>(
+    `/api/v1/asset-count-campaigns/${encodeURIComponent(id)}/reconciliations/approvals`,
+    { method: "POST", body: {}, token });
+}
+export function fetchTimeline(token: string, assetId: string) {
+  return apiFetch<AssetTimeline>(`/api/v1/assets/${encodeURIComponent(assetId)}/timeline`, { token });
+}

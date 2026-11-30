@@ -103,7 +103,7 @@ public class JournalRaceHardeningTests : IClassFixture<TestApiFactory>
         return (dbA, ecA,
             new InventoryService(new InventoryRepository(dbA, ecA), new PurchaseOrderRepository(dbA, ecA),
                 new JournalRepository(dbA, ecA), numbers, audit, ecA, dbA),
-            new AssetService(new AssetsRepository(dbA, ecA), new JournalRepository(dbA, ecA), numbers, audit, ecA, dbA, new AssetBooksService(new AssetBooksRepository(dbA, ecA), new AssetsRepository(dbA, ecA), numbers, audit, ecA)));
+            new AssetService(new AssetsRepository(dbA, ecA), new JournalRepository(dbA, ecA), numbers, audit, ecA, dbA, new AssetBooksService(new AssetBooksRepository(dbA, ecA), new AssetsRepository(dbA, ecA), numbers, audit, ecA), new AssetDeepRepository(dbA, ecA)));
     }
 
     private static Erp.Api.CurrentUser AdminUser =>
@@ -207,7 +207,8 @@ public class JournalRaceHardeningTests : IClassFixture<TestApiFactory>
         var assetsA = new AssetService(new AssetsRepository(dbA, ecA), new JournalRepository(dbA, ecA),
             numbers, new AuditRepository(dbA, new NumberSeries(dbA), ecA), ecA, dbA,
             new AssetBooksService(new AssetBooksRepository(dbA, ecA), new AssetsRepository(dbA, ecA),
-                numbers, new AuditRepository(dbA, new NumberSeries(dbA), ecA), ecA));
+                numbers, new AuditRepository(dbA, new NumberSeries(dbA), ecA), ecA),
+            new AssetDeepRepository(dbA, ecA));
         var stale = new AssetsRepository(dbA, ecA).FindEvent(eventId);
         Assert.Equal("", stale!.JournalId); // scope A believes the event is still pending
 

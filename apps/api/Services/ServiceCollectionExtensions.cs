@@ -67,6 +67,11 @@ public static class ServiceCollectionExtensions
         // ASSETS-deep P1 — books & depreciation engine (042/046/047/049/050)
         services.AddScoped<IAssetBooksRepository, AssetBooksRepository>();
         services.AddScoped<IAssetBooksService, AssetBooksService>();
+        // ASSETS-deep P2 — capitalization depth, components, counts, timeline (043/044/045/052/054)
+        services.AddScoped<IAssetDeepRepository, AssetDeepRepository>();
+        services.AddScoped<IAssetCapitalizationService, AssetCapitalizationService>();
+        services.AddScoped<IAssetStructureService, AssetStructureService>();
+        services.AddScoped<IAssetCountService, AssetCountService>();
         services.AddScoped<IAuditRepository, AuditRepository>();
         services.AddScoped<IFiscalPeriodRepository, FiscalPeriodRepository>();
         services.AddScoped<IAccountRepository, AccountRepository>();

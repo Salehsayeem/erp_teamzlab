@@ -31,6 +31,9 @@ public static class ErrorStatus
         // ASSETS-deep P1 — brief-pinned 400s (050 AC2): a missing or expired tax profile is a
         // validation error, never a silent accounting-book substitution
         "TAX_PROFILE_MISSING" or "TAX_PROFILE_EXPIRED" => 400,
+        // ASSETS-deep P2 — brief-pinned 400 (043 AC1): an unapproved source cost is a
+        // request-shape failure (hold it out with a reason), not a stored-state conflict
+        "SOURCE_LINE_INELIGIBLE" => 400,
         "FORBIDDEN" or "DELEGATION_SCOPE_DENIED" or "DISPOSITION_SOD_ERROR" => 403,
         _ when code.EndsWith("_NOT_FOUND", StringComparison.Ordinal) => 404,
         _ => 409,

@@ -14,7 +14,8 @@ namespace Erp.Api.Services;
 // history, impairment (Dr 6600 / Cr 1500 per R-T4k) and disposal with gain/loss handoff (055/056).
 public sealed class AssetService(
     IAssetsRepository assets, IJournalRepository journals, INumberSeries numbers,
-    IAuditRepository audit, EntityContext ec, ErpDbContext db, IAssetBooksService books) : IAssetService
+    IAuditRepository audit, EntityContext ec, ErpDbContext db, IAssetBooksService books,
+    IAssetDeepRepository deep) : IAssetService
 {
 
     public object List(AssetStatus? status) => assets.AllAssets(status).Select(Proj).ToList();
@@ -75,6 +76,19 @@ public sealed class AssetService(
         if (asset!.Status is not (AssetStatus.Draft or AssetStatus.Cip))
             return (null, "ASSET_STATE_ERROR", $"Only draft/CIP assets can be capitalized (current: {asset.Status}).");
 
+        // I-1 fix round 1: both approval paths below post Dr 1600 / Cr 1610 at today — the single
+        // guard here covers the landed capitalization AND the P2 settlement fan-out (the
+        // RunDepreciation idiom), so a sealed period can never swallow the posting (063).
+        var (periodCode, periodMessage) = FinanceGuards.EnsurePeriodOpen(db, ec, DateOnly.FromDateTime(DateTimeOffset.UtcNow.UtcDateTime));
+        if (periodCode is not null) return (null, periodCode, periodMessage);
+
+        // 044 ext: a settlement proposal with ALLOCATIONS splits the CIP amount across the
+        // resulting assets (sum exact — re-guarded here against a stale snapshot); without
+        // allocations the landed single-asset path below is byte-identical to P1
+        var allocations = deep.AllocationsFor(eventId);
+        if (allocations.Count > 0)
+            return ApproveSettlement(approver, asset, evt!, eventId, allocations);
+
         var journal = PostJournal(approver, $"CIP settlement {assetId} ({eventId})",
             [new JournalLine("1600", "Fixed Asset - Cost", evt!.Amount, 0),
              new JournalLine("1610", "Construction in Progress - Cost", 0, evt.Amount)]);
@@ -84,6 +98,45 @@ public sealed class AssetService(
         audit.Log(approver, "approve", "asset_capitalization", eventId, $"Capitalization approved by {approver.Email}; asset {assetId} in service; journal {journal.Id}");
         audit.Emit(approver, "assets.asset.capitalized", new { assetId, eventId, amount = evt.Amount, journalId = journal.Id });
         return SaveApproval(assetId, eventId);
+    }
+
+    // 044 ext approval: one balanced journal over the per-allocation Dr 1600 / Cr 1610 pairs;
+    // each resulting asset takes its allocated share as its cost basis (audited old→new), is
+    // stamped in service (044 AC2) and recorded as a resulting asset id
+    private (object? data, string? code, string? message) ApproveSettlement(
+        CurrentUser approver, FixedAsset asset, AssetEvent evt, string eventId,
+        List<AssetCapitalizationAllocation> allocations)
+    {
+        if (allocations.Sum(a => a.Amount) != asset.Cost)
+            return (null, "ASSET_STATE_ERROR",
+                $"Settlement allocations sum to {allocations.Sum(a => a.Amount):0.00} but the CIP amount is {asset.Cost:0.00}; the proposal is stale and nothing posts (044 AC1).");
+        var lines = allocations
+            .Select(a => new[] { new JournalLine("1600", "Fixed Asset - Cost", a.Amount, 0),
+                                 new JournalLine("1610", "Construction in Progress - Cost", 0, a.Amount) })
+            .SelectMany(l => l).ToArray();
+        var journal = PostJournal(approver, $"CIP settlement {asset.Id} across {allocations.Count} asset(s) ({eventId})", lines);
+        foreach (var allocation in allocations)
+        {
+            var resulting = assets.FindAsset(allocation.AssetId);
+            if (resulting is null || resulting.Status is not (AssetStatus.Draft or AssetStatus.Cip))
+                return (null, "ASSET_STATE_ERROR",
+                    $"Resulting asset {allocation.AssetId} is no longer draft/CIP; the settlement is stale and nothing posts (044 AC3).");
+            if (resulting.Cost != allocation.Amount)
+                audit.Log(approver, "settle", "fixed_asset", allocation.AssetId,
+                    $"Settlement {eventId}: cost basis {resulting.Cost:0.00} → {allocation.Amount:0.00} (residual rate {allocation.ResidualRate:0.##})");
+            deep.SetAssetCost(resulting, allocation.Amount);
+            assets.SetAssetStatus(resulting, AssetStatus.Active);
+            assets.SetAssetInServiceDate(resulting, DateTimeOffset.UtcNow);
+        }
+        assets.SetEventJournal(evt, journal.Id);
+        audit.Log(approver, "approve", "asset_capitalization", eventId,
+            $"Multi-asset CIP settlement approved by {approver.Email}: {string.Join(", ", allocations.Select(a => $"{a.AssetId}={a.Amount:0.00}"))}; journal {journal.Id}");
+        audit.Emit(approver, "assets.asset.capitalized", new
+        {
+            assetId = asset.Id, eventId, amount = evt.Amount, journalId = journal.Id,
+            resultingAssetIds = allocations.Select(a => a.AssetId).ToList(),
+        });
+        return SaveApproval(asset.Id, eventId);
     }
 
     // one balanced journal per run per book; the Idempotency-Key IS the run id (048 AC1).

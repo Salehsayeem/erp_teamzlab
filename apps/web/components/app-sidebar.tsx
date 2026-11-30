@@ -92,12 +92,13 @@ export default function AppSidebar({
       ],
     },
     {
-      // ASSETS-deep (P1): register, depreciation runs, books — later slices extend this group
+      // ASSETS-deep (P1+P2): register, depreciation runs, books, count campaigns
       heading: dict.nav.groups.assets,
       items: [
         { href: "assets/register", label: dict.nav.assetRegister },
         { href: "assets/depreciation", label: dict.nav.assetDepreciation },
         { href: "assets/books", label: dict.nav.assetBooks },
+        { href: "assets/counts", label: dict.nav.assetCounts },
       ],
     },
     {
