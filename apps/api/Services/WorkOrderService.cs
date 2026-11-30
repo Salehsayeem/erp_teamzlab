@@ -165,15 +165,31 @@ public sealed class WorkOrderService(
         if (appointment is null) return (null, "APPOINTMENT_NOT_FOUND", "Technician appointment not found.");
         if (request.WindowEnd <= request.WindowStart)
             return (null, "VALIDATION_ERROR", "WindowEnd must be after WindowStart.");
-        repo.SetAppointmentWindow(appointment, request.WindowStart.ToUniversalTime(),
-            request.WindowEnd.ToUniversalTime(), appointment.WindowStart, appointment.WindowEnd);
+        var profile = repo.FindProfile(appointment.TechnicianId);
+        if (profile is null)
+            return (null, "TECHNICIAN_PROFILE_NOT_FOUND",
+                $"Technician {appointment.TechnicianId} has no capacity profile — configure skills/availability first (030).");
+        var start = request.WindowStart.ToUniversalTime();
+        var end = request.WindowEnd.ToUniversalTime();
+        // AC2: the proposed window is an assignment change — Assign's capacity checks apply to it
+        var unavailable = JsonSerializer.Deserialize<List<UnavailableWindow>>(profile.UnavailabilityJson, Json) ?? [];
+        if (unavailable.Any(u => u.Start < end && start < u.End))
+            return (null, "TECHNICIAN_UNAVAILABLE",
+                $"Technician {appointment.TechnicianId} is unavailable inside {start:u}–{end:u} (030 AC1).");
+        // the moved appointment itself is excluded from its own overlap count
+        var booked = repo.AppointmentsFor(appointment.TechnicianId).Where(a => a.Id != appointmentId);
+        if (booked.Count(a => a.WindowStart < end && start < a.WindowEnd) >= profile.MaxConcurrent)
+            return (null, "APPOINTMENT_OVERLAP",
+                $"Technician {appointment.TechnicianId} already holds overlapping appointment(s) within the concurrency cap {profile.MaxConcurrent} (030 AC2).");
+
+        repo.SetAppointmentWindow(appointment, start, end, appointment.WindowStart, appointment.WindowEnd);
         audit.Log(user, "reschedule", "technician_appointment", appointmentId,
-            $"Window {appointment.PreviousStart:u}–{appointment.PreviousEnd:u} → {request.WindowStart:u}–{request.WindowEnd:u}");
+            $"Window {appointment.PreviousStart:u}–{appointment.PreviousEnd:u} → {start:u}–{end:u}");
         audit.Emit(user, "assets.appointment.rescheduled", new
         {
             appointmentId, workOrderId = appointment.WorkOrderId, technicianId = appointment.TechnicianId,
             previous = new { start = appointment.PreviousStart, end = appointment.PreviousEnd },
-            current = new { start = request.WindowStart, end = request.WindowEnd },
+            current = new { start, end },
             outcome = "Queued",
         });
         repo.Save();

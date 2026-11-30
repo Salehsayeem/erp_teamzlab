@@ -132,7 +132,10 @@ public sealed class SlaService(
             {
                 // AC3: elapsed business time reconciles to the recorded intervals
                 startToResume = SlaMath.BusinessMinutes(calendar, instance.StartedAt, resumedAt);
-                pausedMinutes = SlaMath.BusinessMinutes(calendar, pause.StartedAt, resumedAt);
+                // subtract ALL recorded intervals for (case,clock) — earlier resumes already
+                // excluded their own interval, so only the still-open one counts up to resumedAt
+                pausedMinutes = repo.PausesFor(caseId, clock)
+                    .Sum(p => SlaMath.BusinessMinutes(calendar, p.StartedAt, p.ResumedAt ?? resumedAt));
                 var inputs = DeserializeDict(instance.InputsJson);
                 var remaining = ToLong(inputs.GetValueOrDefault("targetMinutes")) - (startToResume - pausedMinutes);
                 var due = remaining <= 0 ? resumedAt : SlaMath.AddBusinessMinutes(calendar, resumedAt, remaining);
@@ -246,41 +249,49 @@ public sealed class SlaService(
         {
             var existing = repo.FindEscalation(caseId, step.StepId);
             var crossed = ageHours >= step.ThresholdHours;
-            string outcome; ServiceEscalation row;
-            if (existing is not null)
+            // AC1: only a FIRED row is terminal — NotCrossed/RetainedClosedCase rows RE-EVALUATE,
+            // so a step that crosses its threshold AFTER the first evaluation still fires exactly once
+            if (existing is not null && existing.Fired)
             {
-                // AC1: a step fires EXACTLY once — re-evaluations retain the prior event
-                outcome = existing.Outcome;
-                row = existing;
+                projected.Add(ProjStep(existing));
+                continue;
             }
-            else if (closed)
+            ServiceEscalation row;
+            if (closed)
             {
                 // edge: closed case → retain the evaluation, never reopen silently
-                outcome = "RetainedClosedCase";
-                row = NewEscalation(caseId, step, ruleVersion, fired: false, outcome, approver.Id, now);
-                repo.AddEscalation(row);
+                row = existing ?? NewEscalation(caseId, step, ruleVersion, fired: false, "RetainedClosedCase", approver.Id, now);
+                if (existing is null) repo.AddEscalation(row);
             }
             else if (crossed)
             {
-                outcome = "Fired";
-                row = NewEscalation(caseId, step, ruleVersion, fired: true, outcome, approver.Id, now);
-                repo.AddEscalation(row);
+                if (existing is null)
+                {
+                    row = NewEscalation(caseId, step, ruleVersion, fired: true, "Fired", approver.Id, now);
+                    repo.AddEscalation(row);
+                }
+                else
+                {
+                    // fresh crossing flips the SAME row — the row update serializes concurrent
+                    // evaluations and the unique (case,step) index caps one event per step
+                    row = existing;
+                    repo.SetEscalationFired(row, now, approver.Id);
+                }
                 // AC3: the notification rides the outbox as the durable queue; outcome recorded
                 audit.Emit(approver, "assets.case.escalation", new
                 {
-                    caseId, stepId = step.StepId, ruleVersion, firedAt = row.FiredAt, outcome,
+                    caseId, stepId = step.StepId, ruleVersion, firedAt = row.FiredAt, outcome = "Fired",
                 });
             }
             else
             {
-                outcome = "NotCrossed";
-                row = NewEscalation(caseId, step, ruleVersion, fired: false, outcome, approver.Id, now);
-                repo.AddEscalation(row);
+                row = existing ?? NewEscalation(caseId, step, ruleVersion, fired: false, "NotCrossed", approver.Id, now);
+                if (existing is null) repo.AddEscalation(row);
             }
             projected.Add(ProjStep(row));
         }
         audit.Log(approver, "escalate", "service_case", caseId,
-            $"Escalation evaluation v{ruleVersion}: {steps.Count} step(s), case {serviceCase.Status} — events retained, nothing reopened");
+            $"Escalation evaluation v{ruleVersion}: {steps.Count} step(s), case {serviceCase.Status}");
         repo.Save();
         return (new { caseId, ruleVersion, caseStatus = serviceCase.Status.ToString(), steps = projected }, null, null);
     }
