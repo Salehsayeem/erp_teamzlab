@@ -164,6 +164,21 @@ public class ErpDbContext(DbContextOptions<ErpDbContext> options) : DbContext(op
     public DbSet<Project> Projects => Set<Project>();
     public DbSet<ProjectTask> ProjectTasks => Set<ProjectTask>();
     public DbSet<ServiceCase> ServiceCases => Set<ServiceCase>();
+
+    // ASSETS-deep P6 — service backbone (021/022/025/026/027/028/029/030/033/037)
+    public DbSet<ServiceOffering> ServiceOfferings => Set<ServiceOffering>();
+    public DbSet<InstalledBaseAsset> InstalledBaseAssets => Set<InstalledBaseAsset>();
+    public DbSet<EntitlementRule> EntitlementRules => Set<EntitlementRule>();
+    public DbSet<EntitlementResult> EntitlementResults => Set<EntitlementResult>();
+    public DbSet<SlaCalendar> SlaCalendars => Set<SlaCalendar>();
+    public DbSet<SlaCalendarInstance> SlaInstances => Set<SlaCalendarInstance>();
+    public DbSet<SlaPause> SlaPauses => Set<SlaPause>();
+    public DbSet<ServiceRoute> ServiceRoutes => Set<ServiceRoute>();
+    public DbSet<WorkOrder> WorkOrders => Set<WorkOrder>();
+    public DbSet<TechnicianProfile> TechnicianProfiles => Set<TechnicianProfile>();
+    public DbSet<TechnicianAppointment> TechnicianAppointments => Set<TechnicianAppointment>();
+    public DbSet<ServiceTaxonomyCode> ServiceTaxonomyCodes => Set<ServiceTaxonomyCode>();
+    public DbSet<ServiceEscalation> ServiceEscalations => Set<ServiceEscalation>();
     public DbSet<Employment> Employments => Set<Employment>();
     public DbSet<CompensationEvent> CompensationEvents => Set<CompensationEvent>();
     public DbSet<TimeEntry> TimeEntries => Set<TimeEntry>();
@@ -262,6 +277,7 @@ public class ErpDbContext(DbContextOptions<ErpDbContext> options) : DbContext(op
         ConfigurePeopleDeferred(mb);
         ConfigureFinance(mb);
         ConfigureAssets(mb);
+        ConfigureServiceBackbone(mb);
         ConfigureIdentity(mb);
         ConfigurePlatform(mb);
         ConfigureSequences(mb);
@@ -2756,6 +2772,122 @@ public class ErpDbContext(DbContextOptions<ErpDbContext> options) : DbContext(op
         });
     }
 
+    // ASSETS-deep P6 — service backbone tables (021/022/025/026/027/028/029/030/033/037).
+    // JSON list/dict columns convert to text (Population precedent); WorkOrder.Status is the
+    // EF concurrency token behind the approval-class completion flip.
+    private static void ConfigureServiceBackbone(ModelBuilder mb)
+    {
+        mb.Entity<ServiceOffering>(e =>
+        {
+            e.ToTable("service_offerings");
+            e.HasKey(x => x.Id);
+            e.HasIndex(x => new { x.TenantId, x.LegalEntityId });
+            e.HasIndex(x => new { x.TenantId, x.LegalEntityId, x.Code, x.Version }).IsUnique();
+            e.Property(x => x.Channels).HasConversion(
+                v => JsonSerializer.Serialize(v, (JsonSerializerOptions?)null),
+                v => JsonSerializer.Deserialize<List<string>>(v, (JsonSerializerOptions?)null) ?? new List<string>());
+        });
+
+        mb.Entity<InstalledBaseAsset>(e =>
+        {
+            e.ToTable("installed_base_assets");
+            e.HasKey(x => x.Id);
+            e.HasIndex(x => new { x.TenantId, x.LegalEntityId });
+            e.HasIndex(x => new { x.TenantId, x.LegalEntityId, x.Serial }).IsUnique(); // default entity scope
+            e.HasIndex(x => x.AccountId);
+        });
+
+        mb.Entity<EntitlementRule>(e =>
+        {
+            e.ToTable("entitlement_rules");
+            e.HasKey(x => x.Id);
+            e.HasIndex(x => new { x.TenantId, x.LegalEntityId });
+            e.HasIndex(x => new { x.TenantId, x.LegalEntityId, x.AccountId });
+            e.HasIndex(x => x.EffectiveFrom);
+        });
+
+        mb.Entity<EntitlementResult>(e =>
+        {
+            e.ToTable("entitlement_results");
+            e.HasKey(x => x.Id);
+            e.HasIndex(x => new { x.TenantId, x.LegalEntityId });
+            e.HasIndex(x => new { x.TenantId, x.LegalEntityId, x.AccountId });
+        });
+
+        mb.Entity<SlaCalendar>(e =>
+        {
+            e.ToTable("sla_calendars");
+            e.HasKey(x => x.Id);
+            e.HasIndex(x => new { x.TenantId, x.LegalEntityId });
+        });
+
+        mb.Entity<SlaCalendarInstance>(e =>
+        {
+            e.ToTable("sla_calendar_instances");
+            e.HasKey(x => x.Id);
+            e.HasIndex(x => new { x.TenantId, x.LegalEntityId });
+            e.HasIndex(x => new { x.TenantId, x.LegalEntityId, x.CaseId, x.Clock }); // pause/resume reconciliation reads
+            e.HasIndex(x => x.CalendarId);
+        });
+
+        mb.Entity<SlaPause>(e =>
+        {
+            e.ToTable("sla_pauses");
+            e.HasKey(x => x.Id);
+            e.HasIndex(x => new { x.TenantId, x.LegalEntityId, x.CaseId, x.Clock });
+        });
+
+        mb.Entity<ServiceRoute>(e =>
+        {
+            e.ToTable("service_routes");
+            e.HasKey(x => x.Id);
+            e.HasIndex(x => new { x.TenantId, x.LegalEntityId });
+            e.HasIndex(x => new { x.TenantId, x.LegalEntityId, x.CaseId });
+        });
+
+        mb.Entity<WorkOrder>(e =>
+        {
+            e.ToTable("work_orders");
+            e.HasKey(x => x.Id);
+            e.HasIndex(x => new { x.TenantId, x.LegalEntityId });
+            e.HasIndex(x => new { x.TenantId, x.LegalEntityId, x.CaseId, x.SourceLink }).IsUnique(); // conversion idempotency (029)
+            e.HasIndex(x => x.CaseId);
+            e.Property(x => x.Status).IsConcurrencyToken(); // double-completion race (swo:approve)
+        });
+
+        mb.Entity<TechnicianProfile>(e =>
+        {
+            e.ToTable("technician_profiles");
+            e.HasKey(x => new { x.TechnicianId, x.TenantId, x.LegalEntityId });
+            e.Property(x => x.Skills).HasConversion(
+                v => JsonSerializer.Serialize(v, (JsonSerializerOptions?)null),
+                v => JsonSerializer.Deserialize<List<string>>(v, (JsonSerializerOptions?)null) ?? new List<string>());
+        });
+
+        mb.Entity<TechnicianAppointment>(e =>
+        {
+            e.ToTable("technician_appointments");
+            e.HasKey(x => x.Id);
+            e.HasIndex(x => new { x.TenantId, x.LegalEntityId });
+            e.HasIndex(x => x.TechnicianId); // overlap/capacity scans (030 AC2)
+            e.HasIndex(x => x.WorkOrderId);
+        });
+
+        mb.Entity<ServiceTaxonomyCode>(e =>
+        {
+            e.ToTable("service_taxonomy_codes");
+            e.HasKey(x => x.Id);
+            e.HasIndex(x => new { x.TenantId, x.LegalEntityId, x.Code, x.Kind }).IsUnique();
+        });
+
+        mb.Entity<ServiceEscalation>(e =>
+        {
+            e.ToTable("service_escalations");
+            e.HasKey(x => x.Id);
+            e.HasIndex(x => new { x.TenantId, x.LegalEntityId, x.CaseId, x.StepId }).IsUnique(); // exactly-once (037 AC1)
+        });
+    }
+
     private static void ConfigureIdentity(ModelBuilder mb)
     {
         // users and roles keep their record shape — tenant scope is shadow columns (task-2 §2:
@@ -2883,7 +3015,13 @@ public class ErpDbContext(DbContextOptions<ErpDbContext> options) : DbContext(op
                      // ASSETS-deep P2 (AddAssetsDeepP2): capitalization source lines (acl) and
                      // settlement allocations (aca), components (acm), count campaigns (ccm) and
                      // scans (acs), timeline links (atl) — no seeds, so all start at 1
-                     "acl", "aca", "acm", "ccm", "acs", "atl" })
+                     "acl", "aca", "acm", "ccm", "acs", "atl",
+                     // ASSETS-deep P6 (AddAssetsDeepP6): offerings (sof), installed base (iba),
+                     // entitlements (ent — rules + results), SLA family (slc — calendars,
+                     // instances, pauses), routes (srt), work orders (swo), technician
+                     // appointments (tap; profiles key on the worker id, no sequence), taxonomy
+                     // (stc), escalations (sec) — no seeds, so all start at 1
+                     "sof", "iba", "ent", "slc", "srt", "swo", "tap", "stc", "sec" })
             mb.HasSequence<long>($"doc_{prefix}");
         mb.HasSequence<long>("doc_a", s => s.StartsAt(2));
         mb.HasSequence<long>("doc_fxr", s => s.StartsAt(3));

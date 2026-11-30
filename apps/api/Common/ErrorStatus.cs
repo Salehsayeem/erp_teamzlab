@@ -34,6 +34,10 @@ public static class ErrorStatus
         // ASSETS-deep P2 — brief-pinned 400 (043 AC1): an unapproved source cost is a
         // request-shape failure (hold it out with a reason), not a stored-state conflict
         "SOURCE_LINE_INELIGIBLE" => 400,
+        // ASSETS-deep P6 — request-shaped 400s: an invalid channel/category combo (021 AC3), an
+        // inaccessible installed-base account (022 AC2), and a retired taxonomy code offered on
+        // a NEW selection (033 AC2) are request gaps, not stored-state conflicts
+        "OFFERING_CHANNEL_INVALID" or "ACCOUNT_NOT_ACCESSIBLE" or "TAXONOMY_CODE_INVALID" => 400,
         "FORBIDDEN" or "DELEGATION_SCOPE_DENIED" or "DISPOSITION_SOD_ERROR" => 403,
         _ when code.EndsWith("_NOT_FOUND", StringComparison.Ordinal) => 404,
         _ => 409,

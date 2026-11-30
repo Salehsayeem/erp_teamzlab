@@ -16,7 +16,7 @@ partial class ErpDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261129194254_AddAssetsDeepP2";
+    public override string LastMigrationId => "20261130094618_AddAssetsDeepP6";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -124,6 +124,8 @@ partial class ErpDbContextModelSnapshot : ModelSnapshot
 
         modelBuilder.HasSequence("doc_enr");
 
+        modelBuilder.HasSequence("doc_ent");
+
         modelBuilder.HasSequence("doc_ev");
 
         modelBuilder.HasSequence("doc_evd");
@@ -143,6 +145,8 @@ partial class ErpDbContextModelSnapshot : ModelSnapshot
         modelBuilder.HasSequence("doc_grd");
 
         modelBuilder.HasSequence("doc_gro");
+
+        modelBuilder.HasSequence("doc_iba");
 
         modelBuilder.HasSequence("doc_ins");
 
@@ -260,15 +264,29 @@ partial class ErpDbContextModelSnapshot : ModelSnapshot
 
         modelBuilder.HasSequence("doc_scr");
 
+        modelBuilder.HasSequence("doc_sec");
+
         modelBuilder.HasSequence("doc_shp");
+
+        modelBuilder.HasSequence("doc_slc");
 
         modelBuilder.HasSequence("doc_so");
 
+        modelBuilder.HasSequence("doc_sof");
+
         modelBuilder.HasSequence("doc_srn");
+
+        modelBuilder.HasSequence("doc_srt");
+
+        modelBuilder.HasSequence("doc_stc");
 
         modelBuilder.HasSequence("doc_sub");
 
         modelBuilder.HasSequence("doc_sup");
+
+        modelBuilder.HasSequence("doc_swo");
+
+        modelBuilder.HasSequence("doc_tap");
 
         modelBuilder.HasSequence("doc_tev");
 
@@ -4713,6 +4731,150 @@ partial class ErpDbContextModelSnapshot : ModelSnapshot
                 b.ToTable("employments");
             });
 
+        modelBuilder.Entity("Erp.Api.EntitlementResult", b =>
+            {
+                b.Property<string>("Id")
+                    .HasColumnType("text")
+                    .HasColumnName("id");
+
+                b.Property<string>("AccountId")
+                    .IsRequired()
+                    .HasColumnType("text")
+                    .HasColumnName("account_id");
+
+                b.Property<string>("Coverage")
+                    .IsRequired()
+                    .HasColumnType("text")
+                    .HasColumnName("coverage");
+
+                b.Property<DateTimeOffset>("DeterminedAt")
+                    .HasColumnType("timestamp with time zone")
+                    .HasColumnName("determined_at");
+
+                b.Property<string>("DeterminedBy")
+                    .IsRequired()
+                    .HasColumnType("text")
+                    .HasColumnName("determined_by");
+
+                b.Property<bool>("ExcludedFromCoveredBilling")
+                    .HasColumnType("boolean")
+                    .HasColumnName("excluded_from_covered_billing");
+
+                b.Property<string>("InputsJson")
+                    .IsRequired()
+                    .HasColumnType("text")
+                    .HasColumnName("inputs_json");
+
+                b.Property<string>("LegalEntityId")
+                    .IsRequired()
+                    .HasColumnType("text")
+                    .HasColumnName("legal_entity_id");
+
+                b.Property<string>("MatchedRuleIdsJson")
+                    .IsRequired()
+                    .HasColumnType("text")
+                    .HasColumnName("matched_rule_ids_json");
+
+                b.Property<string>("ReasonCode")
+                    .IsRequired()
+                    .HasColumnType("text")
+                    .HasColumnName("reason_code");
+
+                b.Property<string>("SelectedContractId")
+                    .HasColumnType("text")
+                    .HasColumnName("selected_contract_id");
+
+                b.Property<int?>("SelectedContractVersion")
+                    .HasColumnType("integer")
+                    .HasColumnName("selected_contract_version");
+
+                b.Property<string>("TenantId")
+                    .IsRequired()
+                    .HasColumnType("text")
+                    .HasColumnName("tenant_id");
+
+                b.HasKey("Id");
+
+                b.HasIndex("TenantId", "LegalEntityId");
+
+                b.HasIndex("TenantId", "LegalEntityId", "AccountId");
+
+                b.ToTable("entitlement_results");
+            });
+
+        modelBuilder.Entity("Erp.Api.EntitlementRule", b =>
+            {
+                b.Property<string>("Id")
+                    .HasColumnType("text")
+                    .HasColumnName("id");
+
+                b.Property<string>("AccountId")
+                    .HasColumnType("text")
+                    .HasColumnName("account_id");
+
+                b.Property<string>("AssetTag")
+                    .HasColumnType("text")
+                    .HasColumnName("asset_tag");
+
+                b.Property<string>("ContractId")
+                    .IsRequired()
+                    .HasColumnType("text")
+                    .HasColumnName("contract_id");
+
+                b.Property<int>("ContractVersion")
+                    .HasColumnType("integer")
+                    .HasColumnName("contract_version");
+
+                b.Property<DateTimeOffset>("CreatedAt")
+                    .HasColumnType("timestamp with time zone")
+                    .HasColumnName("created_at");
+
+                b.Property<string>("CreatedBy")
+                    .IsRequired()
+                    .HasColumnType("text")
+                    .HasColumnName("created_by");
+
+                b.Property<DateTimeOffset>("EffectiveFrom")
+                    .HasColumnType("timestamp with time zone")
+                    .HasColumnName("effective_from");
+
+                b.Property<DateTimeOffset?>("EffectiveTo")
+                    .HasColumnType("timestamp with time zone")
+                    .HasColumnName("effective_to");
+
+                b.Property<string>("Geography")
+                    .HasColumnType("text")
+                    .HasColumnName("geography");
+
+                b.Property<string>("LegalEntityId")
+                    .IsRequired()
+                    .HasColumnType("text")
+                    .HasColumnName("legal_entity_id");
+
+                b.Property<string>("OfferingCode")
+                    .HasColumnType("text")
+                    .HasColumnName("offering_code");
+
+                b.Property<int>("Precedence")
+                    .HasColumnType("integer")
+                    .HasColumnName("precedence");
+
+                b.Property<string>("TenantId")
+                    .IsRequired()
+                    .HasColumnType("text")
+                    .HasColumnName("tenant_id");
+
+                b.HasKey("Id");
+
+                b.HasIndex("EffectiveFrom");
+
+                b.HasIndex("TenantId", "LegalEntityId");
+
+                b.HasIndex("TenantId", "LegalEntityId", "AccountId");
+
+                b.ToTable("entitlement_rules");
+            });
+
         modelBuilder.Entity("Erp.Api.EvalCriterion", b =>
             {
                 b.Property<string>("Id")
@@ -6043,6 +6205,82 @@ partial class ErpDbContextModelSnapshot : ModelSnapshot
                     .IsUnique();
 
                 b.ToTable("inspection_results");
+            });
+
+        modelBuilder.Entity("Erp.Api.InstalledBaseAsset", b =>
+            {
+                b.Property<string>("Id")
+                    .HasColumnType("text")
+                    .HasColumnName("id");
+
+                b.Property<string>("AccountId")
+                    .IsRequired()
+                    .HasColumnType("text")
+                    .HasColumnName("account_id");
+
+                b.Property<DateTimeOffset>("CreatedAt")
+                    .HasColumnType("timestamp with time zone")
+                    .HasColumnName("created_at");
+
+                b.Property<string>("CreatedBy")
+                    .IsRequired()
+                    .HasColumnType("text")
+                    .HasColumnName("created_by");
+
+                b.Property<string>("HistoryJson")
+                    .IsRequired()
+                    .HasColumnType("text")
+                    .HasColumnName("history_json");
+
+                b.Property<string>("LegalEntityId")
+                    .IsRequired()
+                    .HasColumnType("text")
+                    .HasColumnName("legal_entity_id");
+
+                b.Property<string>("LocationId")
+                    .HasColumnType("text")
+                    .HasColumnName("location_id");
+
+                b.Property<string>("Model")
+                    .IsRequired()
+                    .HasColumnType("text")
+                    .HasColumnName("model");
+
+                b.Property<string>("Serial")
+                    .IsRequired()
+                    .HasColumnType("text")
+                    .HasColumnName("serial");
+
+                b.Property<string>("SerialScope")
+                    .IsRequired()
+                    .HasColumnType("text")
+                    .HasColumnName("serial_scope");
+
+                b.Property<string>("Status")
+                    .IsRequired()
+                    .HasColumnType("text")
+                    .HasColumnName("status");
+
+                b.Property<string>("Tag")
+                    .IsRequired()
+                    .HasColumnType("text")
+                    .HasColumnName("tag");
+
+                b.Property<string>("TenantId")
+                    .IsRequired()
+                    .HasColumnType("text")
+                    .HasColumnName("tenant_id");
+
+                b.HasKey("Id");
+
+                b.HasIndex("AccountId");
+
+                b.HasIndex("TenantId", "LegalEntityId");
+
+                b.HasIndex("TenantId", "LegalEntityId", "Serial")
+                    .IsUnique();
+
+                b.ToTable("installed_base_assets");
             });
 
         modelBuilder.Entity("Erp.Api.Interaction", b =>
@@ -12602,6 +12840,282 @@ partial class ErpDbContextModelSnapshot : ModelSnapshot
                 b.ToTable("service_cases");
             });
 
+        modelBuilder.Entity("Erp.Api.ServiceEscalation", b =>
+            {
+                b.Property<string>("Id")
+                    .HasColumnType("text")
+                    .HasColumnName("id");
+
+                b.Property<string>("CaseId")
+                    .IsRequired()
+                    .HasColumnType("text")
+                    .HasColumnName("case_id");
+
+                b.Property<DateTimeOffset>("CreatedAt")
+                    .HasColumnType("timestamp with time zone")
+                    .HasColumnName("created_at");
+
+                b.Property<string>("CreatedBy")
+                    .IsRequired()
+                    .HasColumnType("text")
+                    .HasColumnName("created_by");
+
+                b.Property<bool>("Fired")
+                    .HasColumnType("boolean")
+                    .HasColumnName("fired");
+
+                b.Property<DateTimeOffset?>("FiredAt")
+                    .HasColumnType("timestamp with time zone")
+                    .HasColumnName("fired_at");
+
+                b.Property<string>("FiredBy")
+                    .HasColumnType("text")
+                    .HasColumnName("fired_by");
+
+                b.Property<string>("LegalEntityId")
+                    .IsRequired()
+                    .HasColumnType("text")
+                    .HasColumnName("legal_entity_id");
+
+                b.Property<int>("NotificationAttempts")
+                    .HasColumnType("integer")
+                    .HasColumnName("notification_attempts");
+
+                b.Property<string>("Outcome")
+                    .IsRequired()
+                    .HasColumnType("text")
+                    .HasColumnName("outcome");
+
+                b.Property<int>("RuleVersion")
+                    .HasColumnType("integer")
+                    .HasColumnName("rule_version");
+
+                b.Property<string>("StepId")
+                    .IsRequired()
+                    .HasColumnType("text")
+                    .HasColumnName("step_id");
+
+                b.Property<string>("TenantId")
+                    .IsRequired()
+                    .HasColumnType("text")
+                    .HasColumnName("tenant_id");
+
+                b.Property<decimal>("ThresholdHours")
+                    .HasColumnType("numeric")
+                    .HasColumnName("threshold_hours");
+
+                b.HasKey("Id");
+
+                b.HasIndex("TenantId", "LegalEntityId", "CaseId", "StepId")
+                    .IsUnique();
+
+                b.ToTable("service_escalations");
+            });
+
+        modelBuilder.Entity("Erp.Api.ServiceOffering", b =>
+            {
+                b.Property<string>("Id")
+                    .HasColumnType("text")
+                    .HasColumnName("id");
+
+                b.Property<string>("Category")
+                    .IsRequired()
+                    .HasColumnType("text")
+                    .HasColumnName("category");
+
+                b.Property<string>("Channels")
+                    .IsRequired()
+                    .HasColumnType("text")
+                    .HasColumnName("channels");
+
+                b.Property<string>("Code")
+                    .IsRequired()
+                    .HasColumnType("text")
+                    .HasColumnName("code");
+
+                b.Property<DateTimeOffset>("CreatedAt")
+                    .HasColumnType("timestamp with time zone")
+                    .HasColumnName("created_at");
+
+                b.Property<string>("CreatedBy")
+                    .IsRequired()
+                    .HasColumnType("text")
+                    .HasColumnName("created_by");
+
+                b.Property<string>("DefaultPriority")
+                    .IsRequired()
+                    .HasColumnType("text")
+                    .HasColumnName("default_priority");
+
+                b.Property<DateTimeOffset>("EffectiveFrom")
+                    .HasColumnType("timestamp with time zone")
+                    .HasColumnName("effective_from");
+
+                b.Property<DateTimeOffset?>("EffectiveTo")
+                    .HasColumnType("timestamp with time zone")
+                    .HasColumnName("effective_to");
+
+                b.Property<string>("LegalEntityId")
+                    .IsRequired()
+                    .HasColumnType("text")
+                    .HasColumnName("legal_entity_id");
+
+                b.Property<string>("Name")
+                    .IsRequired()
+                    .HasColumnType("text")
+                    .HasColumnName("name");
+
+                b.Property<int>("Status")
+                    .HasColumnType("integer")
+                    .HasColumnName("status");
+
+                b.Property<string>("TenantId")
+                    .IsRequired()
+                    .HasColumnType("text")
+                    .HasColumnName("tenant_id");
+
+                b.Property<int>("Version")
+                    .HasColumnType("integer")
+                    .HasColumnName("version");
+
+                b.HasKey("Id");
+
+                b.HasIndex("TenantId", "LegalEntityId");
+
+                b.HasIndex("TenantId", "LegalEntityId", "Code", "Version")
+                    .IsUnique();
+
+                b.ToTable("service_offerings");
+            });
+
+        modelBuilder.Entity("Erp.Api.ServiceRoute", b =>
+            {
+                b.Property<string>("Id")
+                    .HasColumnType("text")
+                    .HasColumnName("id");
+
+                b.Property<string>("CaseId")
+                    .IsRequired()
+                    .HasColumnType("text")
+                    .HasColumnName("case_id");
+
+                b.Property<string>("LegalEntityId")
+                    .IsRequired()
+                    .HasColumnType("text")
+                    .HasColumnName("legal_entity_id");
+
+                b.Property<string>("MissingDimension")
+                    .HasColumnType("text")
+                    .HasColumnName("missing_dimension");
+
+                b.Property<string>("QueueId")
+                    .IsRequired()
+                    .HasColumnType("text")
+                    .HasColumnName("queue_id");
+
+                b.Property<string>("ReassignReason")
+                    .HasColumnType("text")
+                    .HasColumnName("reassign_reason");
+
+                b.Property<DateTimeOffset?>("ReassignedAt")
+                    .HasColumnType("timestamp with time zone")
+                    .HasColumnName("reassigned_at");
+
+                b.Property<string>("ReassignedBy")
+                    .HasColumnType("text")
+                    .HasColumnName("reassigned_by");
+
+                b.Property<string>("ReassignedToQueue")
+                    .HasColumnType("text")
+                    .HasColumnName("reassigned_to_queue");
+
+                b.Property<DateTimeOffset>("RoutedAt")
+                    .HasColumnType("timestamp with time zone")
+                    .HasColumnName("routed_at");
+
+                b.Property<string>("RoutedBy")
+                    .IsRequired()
+                    .HasColumnType("text")
+                    .HasColumnName("routed_by");
+
+                b.Property<string>("RuleId")
+                    .HasColumnType("text")
+                    .HasColumnName("rule_id");
+
+                b.Property<string>("RulesetId")
+                    .IsRequired()
+                    .HasColumnType("text")
+                    .HasColumnName("ruleset_id");
+
+                b.Property<string>("RulesetJson")
+                    .IsRequired()
+                    .HasColumnType("text")
+                    .HasColumnName("ruleset_json");
+
+                b.Property<string>("TenantId")
+                    .IsRequired()
+                    .HasColumnType("text")
+                    .HasColumnName("tenant_id");
+
+                b.HasKey("Id");
+
+                b.HasIndex("TenantId", "LegalEntityId");
+
+                b.HasIndex("TenantId", "LegalEntityId", "CaseId");
+
+                b.ToTable("service_routes");
+            });
+
+        modelBuilder.Entity("Erp.Api.ServiceTaxonomyCode", b =>
+            {
+                b.Property<string>("Id")
+                    .HasColumnType("text")
+                    .HasColumnName("id");
+
+                b.Property<bool>("Active")
+                    .HasColumnType("boolean")
+                    .HasColumnName("active");
+
+                b.Property<string>("Code")
+                    .IsRequired()
+                    .HasColumnType("text")
+                    .HasColumnName("code");
+
+                b.Property<DateTimeOffset>("CreatedAt")
+                    .HasColumnType("timestamp with time zone")
+                    .HasColumnName("created_at");
+
+                b.Property<string>("CreatedBy")
+                    .IsRequired()
+                    .HasColumnType("text")
+                    .HasColumnName("created_by");
+
+                b.Property<string>("Description")
+                    .HasColumnType("text")
+                    .HasColumnName("description");
+
+                b.Property<int>("Kind")
+                    .HasColumnType("integer")
+                    .HasColumnName("kind");
+
+                b.Property<string>("LegalEntityId")
+                    .IsRequired()
+                    .HasColumnType("text")
+                    .HasColumnName("legal_entity_id");
+
+                b.Property<string>("TenantId")
+                    .IsRequired()
+                    .HasColumnType("text")
+                    .HasColumnName("tenant_id");
+
+                b.HasKey("Id");
+
+                b.HasIndex("TenantId", "LegalEntityId", "Code", "Kind")
+                    .IsUnique();
+
+                b.ToTable("service_taxonomy_codes");
+            });
+
         modelBuilder.Entity("Erp.Api.Shipment", b =>
             {
                 b.Property<string>("Id")
@@ -12648,6 +13162,204 @@ partial class ErpDbContextModelSnapshot : ModelSnapshot
                 b.HasIndex("TenantId", "LegalEntityId");
 
                 b.ToTable("shipments");
+            });
+
+        modelBuilder.Entity("Erp.Api.SlaCalendar", b =>
+            {
+                b.Property<string>("Id")
+                    .HasColumnType("text")
+                    .HasColumnName("id");
+
+                b.Property<string>("Code")
+                    .IsRequired()
+                    .HasColumnType("text")
+                    .HasColumnName("code");
+
+                b.Property<DateTimeOffset>("CreatedAt")
+                    .HasColumnType("timestamp with time zone")
+                    .HasColumnName("created_at");
+
+                b.Property<string>("CreatedBy")
+                    .IsRequired()
+                    .HasColumnType("text")
+                    .HasColumnName("created_by");
+
+                b.Property<string>("HolidaysJson")
+                    .IsRequired()
+                    .HasColumnType("text")
+                    .HasColumnName("holidays_json");
+
+                b.Property<string>("IntervalsJson")
+                    .IsRequired()
+                    .HasColumnType("text")
+                    .HasColumnName("intervals_json");
+
+                b.Property<string>("LegalEntityId")
+                    .IsRequired()
+                    .HasColumnType("text")
+                    .HasColumnName("legal_entity_id");
+
+                b.Property<string>("Name")
+                    .IsRequired()
+                    .HasColumnType("text")
+                    .HasColumnName("name");
+
+                b.Property<string>("TargetsJson")
+                    .IsRequired()
+                    .HasColumnType("text")
+                    .HasColumnName("targets_json");
+
+                b.Property<string>("TenantId")
+                    .IsRequired()
+                    .HasColumnType("text")
+                    .HasColumnName("tenant_id");
+
+                b.Property<string>("TimeZone")
+                    .IsRequired()
+                    .HasColumnType("text")
+                    .HasColumnName("time_zone");
+
+                b.Property<int>("Version")
+                    .HasColumnType("integer")
+                    .HasColumnName("version");
+
+                b.HasKey("Id");
+
+                b.HasIndex("TenantId", "LegalEntityId");
+
+                b.ToTable("sla_calendars");
+            });
+
+        modelBuilder.Entity("Erp.Api.SlaCalendarInstance", b =>
+            {
+                b.Property<string>("Id")
+                    .HasColumnType("text")
+                    .HasColumnName("id");
+
+                b.Property<string>("CalendarId")
+                    .IsRequired()
+                    .HasColumnType("text")
+                    .HasColumnName("calendar_id");
+
+                b.Property<string>("CaseId")
+                    .IsRequired()
+                    .HasColumnType("text")
+                    .HasColumnName("case_id");
+
+                b.Property<string>("Clock")
+                    .IsRequired()
+                    .HasColumnType("text")
+                    .HasColumnName("clock");
+
+                b.Property<DateTimeOffset>("CreatedAt")
+                    .HasColumnType("timestamp with time zone")
+                    .HasColumnName("created_at");
+
+                b.Property<string>("CreatedBy")
+                    .IsRequired()
+                    .HasColumnType("text")
+                    .HasColumnName("created_by");
+
+                b.Property<DateTimeOffset>("DueAt")
+                    .HasColumnType("timestamp with time zone")
+                    .HasColumnName("due_at");
+
+                b.Property<string>("InputsJson")
+                    .IsRequired()
+                    .HasColumnType("text")
+                    .HasColumnName("inputs_json");
+
+                b.Property<string>("LegalEntityId")
+                    .IsRequired()
+                    .HasColumnType("text")
+                    .HasColumnName("legal_entity_id");
+
+                b.Property<DateTimeOffset>("StartedAt")
+                    .HasColumnType("timestamp with time zone")
+                    .HasColumnName("started_at");
+
+                b.Property<int>("TargetRuleVersion")
+                    .HasColumnType("integer")
+                    .HasColumnName("target_rule_version");
+
+                b.Property<string>("TenantId")
+                    .IsRequired()
+                    .HasColumnType("text")
+                    .HasColumnName("tenant_id");
+
+                b.HasKey("Id");
+
+                b.HasIndex("CalendarId");
+
+                b.HasIndex("TenantId", "LegalEntityId");
+
+                b.HasIndex("TenantId", "LegalEntityId", "CaseId", "Clock");
+
+                b.ToTable("sla_calendar_instances");
+            });
+
+        modelBuilder.Entity("Erp.Api.SlaPause", b =>
+            {
+                b.Property<string>("Id")
+                    .HasColumnType("text")
+                    .HasColumnName("id");
+
+                b.Property<string>("CaseId")
+                    .IsRequired()
+                    .HasColumnType("text")
+                    .HasColumnName("case_id");
+
+                b.Property<string>("Clock")
+                    .IsRequired()
+                    .HasColumnType("text")
+                    .HasColumnName("clock");
+
+                b.Property<DateTimeOffset>("CreatedAt")
+                    .HasColumnType("timestamp with time zone")
+                    .HasColumnName("created_at");
+
+                b.Property<string>("CreatedBy")
+                    .IsRequired()
+                    .HasColumnType("text")
+                    .HasColumnName("created_by");
+
+                b.Property<string>("LegalEntityId")
+                    .IsRequired()
+                    .HasColumnType("text")
+                    .HasColumnName("legal_entity_id");
+
+                b.Property<string>("PausedBy")
+                    .IsRequired()
+                    .HasColumnType("text")
+                    .HasColumnName("paused_by");
+
+                b.Property<string>("Reason")
+                    .IsRequired()
+                    .HasColumnType("text")
+                    .HasColumnName("reason");
+
+                b.Property<DateTimeOffset?>("ResumedAt")
+                    .HasColumnType("timestamp with time zone")
+                    .HasColumnName("resumed_at");
+
+                b.Property<string>("ResumedBy")
+                    .HasColumnType("text")
+                    .HasColumnName("resumed_by");
+
+                b.Property<DateTimeOffset>("StartedAt")
+                    .HasColumnType("timestamp with time zone")
+                    .HasColumnName("started_at");
+
+                b.Property<string>("TenantId")
+                    .IsRequired()
+                    .HasColumnType("text")
+                    .HasColumnName("tenant_id");
+
+                b.HasKey("Id");
+
+                b.HasIndex("TenantId", "LegalEntityId", "CaseId", "Clock");
+
+                b.ToTable("sla_pauses");
             });
 
         modelBuilder.Entity("Erp.Api.SourcingEvent", b =>
@@ -14602,6 +15314,115 @@ partial class ErpDbContextModelSnapshot : ModelSnapshot
                 b.ToTable("tax_workpapers");
             });
 
+        modelBuilder.Entity("Erp.Api.TechnicianAppointment", b =>
+            {
+                b.Property<string>("Id")
+                    .HasColumnType("text")
+                    .HasColumnName("id");
+
+                b.Property<DateTimeOffset>("CreatedAt")
+                    .HasColumnType("timestamp with time zone")
+                    .HasColumnName("created_at");
+
+                b.Property<string>("CreatedBy")
+                    .IsRequired()
+                    .HasColumnType("text")
+                    .HasColumnName("created_by");
+
+                b.Property<string>("LegalEntityId")
+                    .IsRequired()
+                    .HasColumnType("text")
+                    .HasColumnName("legal_entity_id");
+
+                b.Property<DateTimeOffset?>("PreviousEnd")
+                    .HasColumnType("timestamp with time zone")
+                    .HasColumnName("previous_end");
+
+                b.Property<DateTimeOffset?>("PreviousStart")
+                    .HasColumnType("timestamp with time zone")
+                    .HasColumnName("previous_start");
+
+                b.Property<string>("RequiredSkillsJson")
+                    .IsRequired()
+                    .HasColumnType("text")
+                    .HasColumnName("required_skills_json");
+
+                b.Property<string>("TechnicianId")
+                    .IsRequired()
+                    .HasColumnType("text")
+                    .HasColumnName("technician_id");
+
+                b.Property<string>("TenantId")
+                    .IsRequired()
+                    .HasColumnType("text")
+                    .HasColumnName("tenant_id");
+
+                b.Property<DateTimeOffset>("WindowEnd")
+                    .HasColumnType("timestamp with time zone")
+                    .HasColumnName("window_end");
+
+                b.Property<DateTimeOffset>("WindowStart")
+                    .HasColumnType("timestamp with time zone")
+                    .HasColumnName("window_start");
+
+                b.Property<string>("WorkOrderId")
+                    .IsRequired()
+                    .HasColumnType("text")
+                    .HasColumnName("work_order_id");
+
+                b.HasKey("Id");
+
+                b.HasIndex("TechnicianId");
+
+                b.HasIndex("WorkOrderId");
+
+                b.HasIndex("TenantId", "LegalEntityId");
+
+                b.ToTable("technician_appointments");
+            });
+
+        modelBuilder.Entity("Erp.Api.TechnicianProfile", b =>
+            {
+                b.Property<string>("TechnicianId")
+                    .HasColumnType("text")
+                    .HasColumnName("technician_id");
+
+                b.Property<string>("TenantId")
+                    .HasColumnType("text")
+                    .HasColumnName("tenant_id");
+
+                b.Property<string>("LegalEntityId")
+                    .HasColumnType("text")
+                    .HasColumnName("legal_entity_id");
+
+                b.Property<DateTimeOffset>("CreatedAt")
+                    .HasColumnType("timestamp with time zone")
+                    .HasColumnName("created_at");
+
+                b.Property<string>("CreatedBy")
+                    .IsRequired()
+                    .HasColumnType("text")
+                    .HasColumnName("created_by");
+
+                b.Property<int>("MaxConcurrent")
+                    .HasColumnType("integer")
+                    .HasColumnName("max_concurrent");
+
+                b.Property<string>("Skills")
+                    .IsRequired()
+                    .HasColumnType("text")
+                    .HasColumnName("skills");
+
+                b.Property<string>("UnavailabilityJson")
+                    .IsRequired()
+                    .HasColumnType("text")
+                    .HasColumnName("unavailability_json");
+
+                b.HasKey("TechnicianId", "TenantId", "LegalEntityId");
+
+                b.ToTable("technician_profiles");
+            });
+
         modelBuilder.Entity("Erp.Api.TimeCorrection", b =>
             {
                 b.Property<string>("Id")
@@ -15478,6 +16299,103 @@ partial class ErpDbContextModelSnapshot : ModelSnapshot
                     .IsUnique();
 
                 b.ToTable("work_locations");
+            });
+
+        modelBuilder.Entity("Erp.Api.WorkOrder", b =>
+            {
+                b.Property<string>("Id")
+                    .HasColumnType("text")
+                    .HasColumnName("id");
+
+                b.Property<string>("CaseId")
+                    .IsRequired()
+                    .HasColumnType("text")
+                    .HasColumnName("case_id");
+
+                b.Property<DateTimeOffset?>("CompletedAt")
+                    .HasColumnType("timestamp with time zone")
+                    .HasColumnName("completed_at");
+
+                b.Property<string>("CompletedBy")
+                    .HasColumnType("text")
+                    .HasColumnName("completed_by");
+
+                b.Property<string>("CompletionJson")
+                    .HasColumnType("text")
+                    .HasColumnName("completion_json");
+
+                b.Property<DateTimeOffset>("CreatedAt")
+                    .HasColumnType("timestamp with time zone")
+                    .HasColumnName("created_at");
+
+                b.Property<string>("CreatedBy")
+                    .IsRequired()
+                    .HasColumnType("text")
+                    .HasColumnName("created_by");
+
+                b.Property<string>("DiagnosisCode")
+                    .HasColumnType("text")
+                    .HasColumnName("diagnosis_code");
+
+                b.Property<string>("LegalEntityId")
+                    .IsRequired()
+                    .HasColumnType("text")
+                    .HasColumnName("legal_entity_id");
+
+                b.Property<string>("LocationId")
+                    .HasColumnType("text")
+                    .HasColumnName("location_id");
+
+                b.Property<string>("RequestedWork")
+                    .HasColumnType("text")
+                    .HasColumnName("requested_work");
+
+                b.Property<bool>("RequiresEvidence")
+                    .HasColumnType("boolean")
+                    .HasColumnName("requires_evidence");
+
+                b.Property<bool>("RequiresInspection")
+                    .HasColumnType("boolean")
+                    .HasColumnName("requires_inspection");
+
+                b.Property<bool>("RequiresLabor")
+                    .HasColumnType("boolean")
+                    .HasColumnName("requires_labor");
+
+                b.Property<bool>("RequiresParts")
+                    .HasColumnType("boolean")
+                    .HasColumnName("requires_parts");
+
+                b.Property<string>("SourceLink")
+                    .IsRequired()
+                    .HasColumnType("text")
+                    .HasColumnName("source_link");
+
+                b.Property<int>("Status")
+                    .IsConcurrencyToken()
+                    .HasColumnType("integer")
+                    .HasColumnName("status");
+
+                b.Property<string>("TenantId")
+                    .IsRequired()
+                    .HasColumnType("text")
+                    .HasColumnName("tenant_id");
+
+                b.Property<string>("Title")
+                    .IsRequired()
+                    .HasColumnType("text")
+                    .HasColumnName("title");
+
+                b.HasKey("Id");
+
+                b.HasIndex("CaseId");
+
+                b.HasIndex("TenantId", "LegalEntityId");
+
+                b.HasIndex("TenantId", "LegalEntityId", "CaseId", "SourceLink")
+                    .IsUnique();
+
+                b.ToTable("work_orders");
             });
 
         modelBuilder.Entity("Erp.Api.WorkSchedule", b =>

@@ -99,7 +99,7 @@ public class AssetsDeepP6Tests : IClassFixture<TestApiFactory>
         {
             code = $"OFF-P6-{_run}", name = "Field Repair", version = 1, category = "Repair",
             channels = new[] { "Web", "Phone" }, defaultPriority = "Medium",
-            effectiveFrom = "2027-01-01T00:00:00Z",
+            effectiveFrom = "2026-01-01T00:00:00Z",
         }, Writer);
         Assert.Equal(HttpStatusCode.Created, create.StatusCode);
         var v1Id = S((await Json(create)).GetProperty("data"), "id");
@@ -108,7 +108,7 @@ public class AssetsDeepP6Tests : IClassFixture<TestApiFactory>
         {
             code = $"OFF-P6-{_run}", name = "Field Repair v2", version = 2, category = "Repair",
             channels = new[] { "Web", "Phone" }, defaultPriority = "High",
-            effectiveFrom = "2027-01-01T00:00:00Z",
+            effectiveFrom = "2026-01-01T00:00:00Z",
         }, Writer);
         Assert.Equal(HttpStatusCode.Created, v2.StatusCode);
         var v2Id = S((await Json(v2)).GetProperty("data"), "id");
@@ -180,7 +180,7 @@ public class AssetsDeepP6Tests : IClassFixture<TestApiFactory>
         // AC3: status/location changes record effective-dated history with PRIOR values
         var change = await PostAsync($"/api/v1/installed-base-assets/{ibaId}/status-changes", new
         {
-            status = "InRepair", locationId = "LOC-B2", effectiveAt = "2027-03-10T09:00:00Z",
+            status = "InRepair", locationId = "LOC-B2", effectiveAt = "2027-03-10T09:00:00+00:00",
         }, Writer);
         Assert.Equal(HttpStatusCode.OK, change.StatusCode);
         var detail = await GetRawAsync($"/api/v1/installed-base-assets/{ibaId}", Writer);
@@ -192,7 +192,7 @@ public class AssetsDeepP6Tests : IClassFixture<TestApiFactory>
         var entry = history[0];
         Assert.Equal("Installed", S(entry, "priorStatus"));
         Assert.Equal("LOC-A1", S(entry, "priorLocationId"));
-        Assert.Equal("2027-03-10T09:00:00Z", S(entry, "at"));
+        Assert.Equal("2027-03-10T09:00:00+00:00", S(entry, "at"));
     }
 
     // ---- 025: entitlement precedence REPORTED, ambiguity is an exception, out-of-coverage flagged ----
@@ -282,7 +282,7 @@ public class AssetsDeepP6Tests : IClassFixture<TestApiFactory>
         }, Writer);
         Assert.Equal(HttpStatusCode.Created, business.StatusCode);
         var bi = (await Json(business)).GetProperty("data");
-        Assert.Equal("2027-03-15T16:00:00Z", S(bi, "dueAt"));
+        Assert.Equal("2027-03-15T16:00:00+00:00", S(bi, "dueAt"));
 
         // AC2: the target rule version + calculation inputs persist per SLA instance
         Assert.Equal(1, bi.GetProperty("targetRuleVersion").GetInt32());
@@ -300,22 +300,23 @@ public class AssetsDeepP6Tests : IClassFixture<TestApiFactory>
             startAt = "2027-03-09T23:00:00Z",
         }, Writer);
         Assert.Equal(HttpStatusCode.Created, overnight.StatusCode);
-        Assert.Equal("2027-03-10T23:00:00Z", S((await Json(overnight)).GetProperty("data"), "dueAt"));
+        Assert.Equal("2027-03-10T23:00:00+00:00", S((await Json(overnight)).GetProperty("data"), "dueAt"));
 
-        // DST: America/New_York 00:00-08:00 windows, 12h target from Fri 07:00 EST. Sat's window
-        // is a full 8h, but Sunday's holds only 7 REAL hours (spring-forward 02:00→03:00 local
-        // collapses 05:00Z→12:00Z), so 60m+480m+180m lands Sun 07:00Z — a DST-blind local-time
-        // sum would drift to Sun 08:00Z
+        // DST: America/New_York 00:00-08:00 windows, 17h target from Fri 07:00 EST (12:00Z).
+        // Fri holds 60m, Sat a full 480m, but Sunday's window spans the 02:00→03:00 spring-forward
+        // and holds only 7 REAL hours (05:00Z→12:00Z) — so the last 60m roll into Monday, whose
+        // 00:00 is already EDT: due Mon 05:00Z. A DST-blind local-time sum would fit Sunday as 8h
+        // and land Sun 13:00Z instead
         var dstId = await SeedCalendar($"SLC-P6C-{_run}", "America/New_York",
             new object[] { new { days = new[] { 0, 1, 2, 3, 4, 5, 6 }, start = "00:00", end = "08:00" } },
-            highTarget: 12m);
+            highTarget: 17m);
         var dst = await PostAsync($"/api/v1/sla-calendars/{dstId}/instances", new
         {
             caseId = await SeedCase(), clock = "Resolution", priority = "High",
             startAt = "2027-03-12T07:00:00-05:00",
         }, Writer);
         Assert.Equal(HttpStatusCode.Created, dst.StatusCode);
-        Assert.Equal("2027-03-14T07:00:00Z", S((await Json(dst)).GetProperty("data"), "dueAt"));
+        Assert.Equal("2027-03-15T05:00:00+00:00", S((await Json(dst)).GetProperty("data"), "dueAt"));
     }
 
     // ---- 027: pause/resume — bounded non-overlapping intervals reconciling elapsed business time ----
@@ -332,7 +333,7 @@ public class AssetsDeepP6Tests : IClassFixture<TestApiFactory>
         }, Writer);
         Assert.Equal(HttpStatusCode.Created, instance.StatusCode);
         var dueBefore = S((await Json(instance)).GetProperty("data"), "dueAt");
-        Assert.Equal("2027-03-11T14:00:00Z", dueBefore); // 240 business minutes from 10:00Z
+        Assert.Equal("2027-03-11T14:00:00+00:00", dueBefore); // 240 business minutes from 10:00Z
 
         // AC2: only configured states/reasons pause — an Open case cannot pause its clock
         var wrongState = await PostAsync($"/api/v1/service-cases/{caseId}/pauses", new
@@ -372,7 +373,7 @@ public class AssetsDeepP6Tests : IClassFixture<TestApiFactory>
         Assert.Equal(60, recon.GetProperty("pausedBusinessMinutes").GetInt32());
         Assert.True(recon.GetProperty("reconciled").GetBoolean());
         // remaining budget resumes at resume point: 240m target − 60m effective = 180m from 12:00Z
-        Assert.Equal("2027-03-11T15:00:00Z", S(rd.GetProperty("slaInstance"), "dueAt"));
+        Assert.Equal("2027-03-11T15:00:00+00:00", S(rd.GetProperty("slaInstance"), "dueAt"));
 
         var doubleResume = await PostAsync($"/api/v1/service-cases/{caseId}/resumes", new
         {
@@ -467,8 +468,9 @@ public class AssetsDeepP6Tests : IClassFixture<TestApiFactory>
             laborHours = 0m, partsCount = 0, inspectionResult = (string?)null, evidenceRef = (string?)null,
         }, Writer);
         Assert.Equal(HttpStatusCode.Conflict, blocked.StatusCode);
-        Assert.Equal("WO_COMPLETION_BLOCKED", S((await Json(blocked)).GetProperty("error"), "code"));
-        var blockedMsg = S((await Json(blocked)).GetProperty("error"), "message");
+        var blockedBody = await Json(blocked);
+        Assert.Equal("WO_COMPLETION_BLOCKED", S(blockedBody.GetProperty("error"), "code"));
+        var blockedMsg = S(blockedBody.GetProperty("error"), "message");
         Assert.Contains("labor", blockedMsg, StringComparison.OrdinalIgnoreCase);
         Assert.Contains("evidence", blockedMsg, StringComparison.OrdinalIgnoreCase);
 
@@ -543,7 +545,7 @@ public class AssetsDeepP6Tests : IClassFixture<TestApiFactory>
         {
             workOrderId = woId, technicianId = $"TECH-P6-{_run}",
             requiredSkills = new[] { "Plumbing" },
-            windowStart = "2027-03-15T15:00:00Z", windowEnd = "2027-03-15T16:00:00Z",
+            windowStart = "2027-03-15T15:00:00Z", windowEnd = "2027-03-15T16:00:00+00:00",
         }, Writer);
         Assert.Equal(HttpStatusCode.Conflict, skill.StatusCode);
         Assert.Equal("TECHNICIAN_SKILL_MISSING", S((await Json(skill)).GetProperty("error"), "code"));
@@ -571,12 +573,12 @@ public class AssetsDeepP6Tests : IClassFixture<TestApiFactory>
         // AC3: appointment changes record the OLD and NEW window
         var reschedule = await PostAsync($"/api/v1/technician-assignments/{appointmentId}/reschedules", new
         {
-            windowStart = "2027-03-15T14:00:00Z", windowEnd = "2027-03-15T16:00:00Z",
+            windowStart = "2027-03-15T14:00:00Z", windowEnd = "2027-03-15T16:00:00+00:00",
         }, Writer);
         Assert.Equal(HttpStatusCode.OK, reschedule.StatusCode);
         var rs = (await Json(reschedule)).GetProperty("data");
-        Assert.Equal("2027-03-15T12:00:00Z", S(rs.GetProperty("previousWindow"), "start"));
-        Assert.Equal("2027-03-15T14:00:00Z", S(rs, "windowStart"));
+        Assert.Equal("2027-03-15T12:00:00+00:00", S(rs.GetProperty("previousWindow"), "start"));
+        Assert.Equal("2027-03-15T14:00:00+00:00", S(rs, "windowStart"));
     }
 
     // ---- 037 ext: escalation steps fire exactly once; closed case retains without reopening ----
@@ -617,6 +619,7 @@ public class AssetsDeepP6Tests : IClassFixture<TestApiFactory>
         Assert.Equal(HttpStatusCode.Forbidden, maker.StatusCode);
 
         // edge: closed case → evaluation retained, no silent reopen
+        await Transition(caseId, "InProgress");
         await PostAsync($"/api/v1/service-cases/{caseId}/resolution", new { resolutionCode = "RES-CUSTOM-FREE" }, Writer);
         await Transition(caseId, "Closed");
         var closed = await PostAsync($"/api/v1/service-cases/{caseId}/escalations", new
@@ -641,8 +644,9 @@ public class AssetsDeepP6Tests : IClassFixture<TestApiFactory>
             code = $"RES-PART-{_run}", kind = "Resolution", description = "Part replaced",
         }, Writer);
         Assert.Equal(HttpStatusCode.Created, code.StatusCode);
-        var codeId = S((await Json(code)).GetProperty("data"), "id");
-        Assert.True((await Json(code)).GetProperty("data").GetProperty("active").GetBoolean());
+        var codeData = (await Json(code)).GetProperty("data");
+        var codeId = S(codeData, "id");
+        Assert.True(codeData.GetProperty("active").GetBoolean());
 
         var duplicate = await PostAsync("/api/v1/service-taxonomy-codes", new
         {
@@ -671,6 +675,7 @@ public class AssetsDeepP6Tests : IClassFixture<TestApiFactory>
         }, Writer);
         var activeId = S((await Json(active)).GetProperty("data"), "id");
         var caseHist = await SeedCase();
+        await Transition(caseHist, "InProgress");
         var resolved = await PostAsync($"/api/v1/service-cases/{caseHist}/resolution", new
         {
             resolutionCode = $"RES-OK-{_run}",
@@ -682,6 +687,7 @@ public class AssetsDeepP6Tests : IClassFixture<TestApiFactory>
 
         // unconfigured codes stay free-form (only codes the taxonomy KNOWS are enforced)
         var caseFree = await SeedCase();
+        await Transition(caseFree, "InProgress");
         var free = await PostAsync($"/api/v1/service-cases/{caseFree}/resolution", new
         {
             resolutionCode = "RES-CUSTOM-FREE",

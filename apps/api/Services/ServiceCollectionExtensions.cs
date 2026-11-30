@@ -72,6 +72,11 @@ public static class ServiceCollectionExtensions
         services.AddScoped<IAssetCapitalizationService, AssetCapitalizationService>();
         services.AddScoped<IAssetStructureService, AssetStructureService>();
         services.AddScoped<IAssetCountService, AssetCountService>();
+        // ASSETS-deep P6 — service backbone (021/022/025/026/027/028/029/030/033/037)
+        services.AddScoped<IServiceBackboneRepository, ServiceBackboneRepository>();
+        services.AddScoped<IServiceOfferingService, ServiceOfferingService>();
+        services.AddScoped<ISlaService, SlaService>();
+        services.AddScoped<IWorkOrderService, WorkOrderService>();
         services.AddScoped<IAuditRepository, AuditRepository>();
         services.AddScoped<IFiscalPeriodRepository, FiscalPeriodRepository>();
         services.AddScoped<IAccountRepository, AccountRepository>();
