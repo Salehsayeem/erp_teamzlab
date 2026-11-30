@@ -72,6 +72,7 @@ public interface IServiceBackboneRepository
     // escalations
     void AddEscalation(ServiceEscalation escalation);
     ServiceEscalation? FindEscalation(string caseId, string stepId);
+    void SetEscalationFired(object escalation, DateTimeOffset firedAt, string by);
 
     int Save();
 }

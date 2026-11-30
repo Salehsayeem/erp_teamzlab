@@ -1,6 +1,7 @@
 using System.Text.Json;
 using Erp.Api.Dtos;
 using Erp.Api.Interfaces;
+using Microsoft.EntityFrameworkCore;
 
 namespace Erp.Api.Services;
 
@@ -87,7 +88,10 @@ public sealed class ServiceOfferingService(
         // AC2: the account link is access-checked — an out-of-scope account id does not resolve
         if (repo.FindCustomer(request.AccountId) is null)
             return (null, "ACCOUNT_NOT_ACCESSIBLE", "The caller cannot access that account (not found in scope).");
-        // AC1: configurable serial-uniqueness scope; the manufacturer serial is preserved AS ENTERED
+        // AC1: configurable serial-uniqueness scope; the manufacturer serial is preserved AS ENTERED.
+        // shortcut: account/tenant scopes are app-side checks only — the unconditional entity-scope
+        // unique index below also serializes account-scope same-serial races to 409; accepted at
+        // pilot scale until a per-scope index design lands
         var scope = request.SerialScope ?? "entity";
         if (scope is not ("entity" or "tenant" or "account"))
             return (null, "VALIDATION_ERROR", "SerialScope must be entity, tenant or account.");
@@ -107,7 +111,16 @@ public sealed class ServiceOfferingService(
         repo.AddInstalledBase(asset);
         audit.Log(user, "create", "installed_base_asset", asset.Id,
             $"Installed-base {request.Tag} linked to {request.AccountId} (serial preserved as entered, scope '{scope}')");
-        repo.Save();
+        try
+        {
+            repo.Save();
+        }
+        catch (DbUpdateException) // 23505 on the (tenant, entity, serial) unique index — a racing
+        // duplicate (or an account-scope same-serial insert) becomes a 409, never a 500
+        {
+            return (null, "SERIAL_DUPLICATE",
+                $"Serial '{request.Serial}' is already registered within the '{scope}' uniqueness scope.");
+        }
         return (ProjIba(asset), null, null);
     }
 

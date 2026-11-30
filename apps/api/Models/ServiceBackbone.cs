@@ -92,7 +92,8 @@ public record ServiceTaxonomyCode(string Id, string TenantId, string LegalEntity
     TaxonomyCodeKind Kind, string? Description, bool Active, string CreatedBy, DateTimeOffset CreatedAt);
 
 // --- 037: escalations -------------------------------------------------------------------------
-// Unique (case, stepId) is the exactly-once guarantee; re-evaluations retain prior events.
+// Unique (case, stepId) caps ONE escalation event per step; only Fired rows are terminal —
+// NotCrossed/RetainedClosedCase rows re-evaluate on later calls and flip in place on a crossing.
 // Notification rides the outbox; attempts/outcome are recorded on the row.
 public record ServiceEscalation(string Id, string TenantId, string LegalEntityId, string CaseId,
     string StepId, int RuleVersion, decimal ThresholdHours, bool Fired, string Outcome,

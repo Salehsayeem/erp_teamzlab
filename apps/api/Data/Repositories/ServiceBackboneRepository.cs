@@ -150,6 +150,15 @@ public sealed class ServiceBackboneRepository(ErpDbContext db, EntityContext ec)
     public void AddEscalation(ServiceEscalation escalation) => db.ServiceEscalations.Add(escalation);
     public ServiceEscalation? FindEscalation(string caseId, string stepId) =>
         Scoped(db.ServiceEscalations).FirstOrDefault(e => e.CaseId == caseId && e.StepId == stepId);
+    // a fresh crossing flips the same (case,step) row to Fired — never a second row/event
+    public void SetEscalationFired(object escalation, DateTimeOffset firedAt, string by)
+    {
+        Set(escalation, nameof(ServiceEscalation.Fired), true);
+        Set(escalation, nameof(ServiceEscalation.Outcome), "Fired");
+        Set(escalation, nameof(ServiceEscalation.FiredAt), firedAt);
+        Set(escalation, nameof(ServiceEscalation.FiredBy), by);
+        Set(escalation, nameof(ServiceEscalation.NotificationAttempts), 1);
+    }
 
     public int Save() => db.SaveChanges();
 

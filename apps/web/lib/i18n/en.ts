@@ -3672,6 +3672,8 @@ export const en = {
     SYNC_PERMISSION_EXPIRED: "Field sync blocked — your work-order permission is missing or expired; re-authenticate or contact the back office.",
     EVIDENCE_NOT_FOUND: "The acceptance evidence was not found for this work order.",
     PM_PLAN_NOT_FOUND: "The PM plan was not found.",
+    NO_MATCHING_CONTRACT: "No active contract covers this request — serviceable but excluded from covered billing.",
+    PRECEDENCE_SELECTED: "Coverage resolved by the configured precedence rule; the selected contract is reported.",
     // people (HR & payroll)
     PERSON_DUPLICATE: "A person record with these details already exists.",
     WORKER_NOT_FOUND: "The worker was not found.",
