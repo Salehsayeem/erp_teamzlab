@@ -1,6 +1,9 @@
 using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
+using Erp.Api.Data;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Storage;
 using Xunit;
 
 // ASSETS-deep P4 — project cost control (ERP-ASSETS-002ext/003ext/005/006/007/008/009/010/011/
@@ -375,6 +378,19 @@ public class AssetsDeepP4Tests : IClassFixture<TestApiFactory>
         }, Writer);
         Assert.Equal(HttpStatusCode.Conflict, blocked.StatusCode);
         Assert.Equal("BUDGET_EXCEEDED", ErrCode(await Json(blocked)));
+
+        // 012 correction discipline (fix round F-1): a free-standing NEGATIVE actual would
+        // release budget with no reversal linkage and no approval — refused; credits ride
+        // the linked-reversal path only
+        var negative = await PostAsync($"/api/v1/projects/{projectId}/actuals", new
+        {
+            sourceKey = $"ACT-{_run}-NEG", category = "Materials", periodId = $"{Today:yyyy-MM}",
+            accountingDate = Today, amount = -200m,
+        }, Writer);
+        Assert.Equal(HttpStatusCode.BadRequest, negative.StatusCode);
+        Assert.Equal("VALIDATION_ERROR", ErrCode(await Json(negative)));
+        Assert.Equal(700m, LineField(await GetAsync($"/api/v1/projects/{projectId}/budget-lines", Writer),
+            "Materials", "available"));
         _ = actualId; // referenced by the reversal suite below
 
         // warn policy: posts through, reports the overshoot, and RETAINS the negative available
@@ -866,6 +882,74 @@ public class AssetsDeepP4Tests : IClassFixture<TestApiFactory>
         var final = (await GetAsync("/api/v1/projects", Writer)).GetProperty("data")
             .EnumerateArray().Single(p => p.GetProperty("id").GetString() == projectId);
         Assert.Equal(1250m, final.GetProperty("budget").GetDecimal());
+    }
+
+    // F-2: concurrent approvals of DIFFERENT CRs both mutate Project.Budget by delta — the
+    // EF concurrency token must refuse the loser instead of last-writer-wins silently
+    // dropping one +250 increment (final budget 1500, never 1250). Deterministic via the
+    // house race barrier (JournalRaceHardeningTests): hold the projects row, both racers
+    // park inside SaveChanges, then release.
+    [Fact]
+    public async Task Concurrent_CR_Approvals_Keep_Both_Budget_Increments()
+    {
+        var projectId = await SeedProject(1000m);
+        async Task<string> Propose(string title)
+        {
+            var res = await PostAsync($"/api/v1/projects/{projectId}/change-requests",
+                new { title, budgetImpact = 250m, requestedEffectiveDate = Today }, Writer);
+            Assert.Equal(HttpStatusCode.Created, res.StatusCode);
+            return Data(await Json(res), "id");
+        }
+        var crA = await Propose($"Scope addendum A {_run}");
+        var crB = await Propose($"Scope addendum B {_run}");
+
+        // barrier on the projects row: both checkers pass their guards, read budget 1000,
+        // and park inside SaveChanges on the budget UPDATE; the release lets BOTH through
+        var (dbB, txB) = OpenBarrier();
+        dbB.Projects.FromSql($"SELECT * FROM projects WHERE id = {projectId} FOR UPDATE").ToList();
+
+        var a = PostAsync($"/api/v1/projects/{projectId}/change-requests/{crA}/approvals", new { }, Checker);
+        var b = PostAsync($"/api/v1/projects/{projectId}/change-requests/{crB}/approvals", new { }, Checker);
+        await ParkRacersBarrier(txB);
+        var firstRound = new[] { await a, await b };
+        Assert.Contains(firstRound, r => r.StatusCode == HttpStatusCode.OK);
+
+        // the token-refused writer rolls back whole (its CR is still Pending) — a sequential
+        // retry must then land its increment too; the loser surfaces as 500/409 until the
+        // ledgered M-2 narrow-catch lands, so the retry is status-agnostic
+        var losers = firstRound.Select((res, i) => (res, crId: i == 0 ? crA : crB))
+            .Where(pair => !pair.res.IsSuccessStatusCode);
+        foreach (var (_, crId) in losers)
+        {
+            var retry = await PostAsync($"/api/v1/projects/{projectId}/change-requests/{crId}/approvals", new { }, Checker);
+            Assert.Equal(HttpStatusCode.OK, retry.StatusCode);
+        }
+
+        // the money invariant: 1000 + 250 + 250 — both increments survive
+        var final = (await GetAsync("/api/v1/projects", Writer)).GetProperty("data")
+            .EnumerateArray().Single(p => p.GetProperty("id").GetString() == projectId);
+        Assert.Equal(1500m, final.GetProperty("budget").GetDecimal());
+        var decisions = (await GetAsync($"/api/v1/projects/{projectId}/change-requests", Writer))
+            .GetProperty("data").EnumerateArray().ToList();
+        Assert.Equal(2, decisions.Count);
+        Assert.All(decisions, cr => Assert.Equal("Approved", cr.GetProperty("status").GetString()));
+    }
+
+    // deterministic race barrier (JournalRaceHardeningTests shape): a separate transaction
+    // holds the row the racing writers UPDATE, so both park inside SaveChanges and the
+    // double-write is observed every run
+    private (ErpDbContext Db, IDbContextTransaction Tx) OpenBarrier()
+    {
+        var options = new DbContextOptionsBuilder<ErpDbContext>().UseNpgsql(_factory.ConnectionString).Options;
+        var db = new ErpDbContext(options);
+        var tx = db.Database.BeginTransaction();
+        return (db, tx);
+    }
+
+    private async Task ParkRacersBarrier(IDbContextTransaction txB)
+    {
+        await Task.Delay(2000); // both racers are parked by construction — the barrier blocks SaveChanges
+        txB.Commit();
     }
 
     // ---- 002ext: lifecycle machine with guard codes ----------------------------------------
