@@ -11,8 +11,9 @@ const apiDir = join(root, "apps", "api");
 const dicts = ["en", "bn"].map((l) => join(root, "apps", "web", "lib", "i18n", `${l}.ts`));
 
 // Nested-only carriers (never the top-level error.code): production close/release
-// gate item entries and payroll close-run blocking/warnings array entries.
-const NESTED_ONLY = new Set(["OUTPUT_SHORTFALL", "WIP_REMAINDER", "EMPTY_POPULATION", "UNAPPROVED_TIME", "ZERO_PAY_WORKERS", "EXCLUDED_WITH_TIME"]);
+// gate item entries, payroll close-run blocking/warnings array entries, and P5
+// revrec export event types (ProjectBillingService.Event 3rd arg, never an envelope code).
+const NESTED_ONLY = new Set(["OUTPUT_SHORTFALL", "WIP_REMAINDER", "EMPTY_POPULATION", "UNAPPROVED_TIME", "ZERO_PAY_WORKERS", "EXCLUDED_WITH_TIME", "MILESTONE_BILLING", "TM_CHARGE"]);
 
 // Emission shapes: Envelope.Fail/FailBody*("CODE", …), service tuple
 // (null, "CODE", "msg"), and parenthesized ("CODE", $"msg") tuples.
