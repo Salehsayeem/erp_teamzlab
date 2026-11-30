@@ -482,9 +482,21 @@ public class AssetsDeepP6Tests : IClassFixture<TestApiFactory>
         }, Maker2);
         Assert.Equal(HttpStatusCode.Forbidden, makerBlocked.StatusCode);
 
+        // P7 acceptance gate: closure evidence must reference a real acceptance-evidence row —
+        // capture the signature checksum first, then complete by the created row's id
+        // (free-text refs are refused with WO_COMPLETION_BLOCKED since the P7 fix round)
+        var checksum = Convert.ToHexString(
+            System.Security.Cryptography.SHA256.HashData("p6 drive-belt sign-off"u8.ToArray())).ToLowerInvariant();
+        var evidence = await PostAsync($"/api/v1/work-orders/{woId}/acceptance-evidence", new
+        {
+            method = "Signature", signerName = "Line Technician", checksum,
+        }, Writer);
+        Assert.Equal(HttpStatusCode.Created, evidence.StatusCode);
+        var evidenceId = S((await Json(evidence)).GetProperty("data"), "id");
+
         var complete = await PostAsync($"/api/v1/work-orders/{woId}/completions", new
         {
-            laborHours = 2m, evidenceRef = "EV-P6-1",
+            laborHours = 2m, evidenceRef = evidenceId,
         }, Writer);
         Assert.Equal(HttpStatusCode.OK, complete.StatusCode);
         Assert.Equal("Completed", S((await Json(complete)).GetProperty("data"), "status"));
