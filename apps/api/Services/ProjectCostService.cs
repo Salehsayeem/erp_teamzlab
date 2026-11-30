@@ -292,7 +292,8 @@ public sealed class ProjectCostService(ErpDbContext db, EntityContext ec, INumbe
             {
                 a.Id, a.ProjectId, a.WorkerId, a.RoleDemand, a.CapacityPercent, a.FromDate, a.ToDate,
                 unfilled = a.WorkerId is null,
-                overCapacity = OverlappingCapacity(a).capacity + a.CapacityPercent > 100m
+                // person-scoped (007 AC1): the flag reads the worker's capacity across the entity
+                overCapacity = a.WorkerId is not null && OverlappingCapacity(a).capacity + a.CapacityPercent > 100m
                     && OverlappingCapacity(a).rows.Any(),
             }).ToList();
 
@@ -335,9 +336,12 @@ public sealed class ProjectCostService(ErpDbContext db, EntityContext ec, INumbe
         OverlappingCapacity(new ProjectAssignment("", ec.TenantId, ec.EntityId, projectId,
             workerId, null, 0m, fromDate, toDate, "", DateTimeOffset.UtcNow));
 
+    // 007 AC1: capacity is PERSON-scoped ("for a person") — the probe matches the worker
+    // across every project in the entity, so a 100% booking on project A refuses a second
+    // 100% booking on project B; the over-capacity report stays per-project
     private (decimal capacity, List<ProjectAssignment> rows) OverlappingCapacity(ProjectAssignment probe)
     {
-        var rows = Assignments.Where(a => a.WorkerId == probe.WorkerId && a.ProjectId == probe.ProjectId
+        var rows = Assignments.Where(a => a.WorkerId == probe.WorkerId && probe.WorkerId != null
                 && a.Id != probe.Id
                 && a.FromDate <= probe.ToDate && a.ToDate >= probe.FromDate)
             .ToList();
@@ -554,7 +558,7 @@ public sealed class ProjectCostService(ErpDbContext db, EntityContext ec, INumbe
     {
         var err = Guards.Check(request.SourceKey, "SourceKey") ?? Guards.Check(request.Category, "Category")
             ?? Guards.Check(request.PeriodId, "PeriodId")
-            ?? (request.Amount == 0 ? "Amount must not be zero." : null)
+            ?? (request.Amount <= 0 ? "Amount must be greater than 0 — budget credits ride the linked-reversal path only (012 correction discipline)." : null)
             ?? (request.AccountingDate == default ? "AccountingDate is required." : null);
         if (err is not null) return (null, "VALIDATION_ERROR", err, false);
         var (project, code, message) = FindProject(projectId);

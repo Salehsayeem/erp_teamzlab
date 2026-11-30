@@ -2749,6 +2749,10 @@ public class ErpDbContext(DbContextOptions<ErpDbContext> options) : DbContext(op
             // P4: status flips (transitions/closure/waiver-adjacent close) carry the token so a
             // double close/reopen race commits once — the loser's UPDATE matches zero rows
             e.Property(x => x.Status).IsConcurrencyToken();
+            // P4 fix round F-2: CR approvals mutate Budget by delta — the token refuses a
+            // concurrent pair instead of silently losing one increment (last-writer-wins would
+            // under-report the budget for every downstream consumer incl. P5)
+            e.Property(x => x.Budget).IsConcurrencyToken();
         });
 
         mb.Entity<ProjectTask>(e =>

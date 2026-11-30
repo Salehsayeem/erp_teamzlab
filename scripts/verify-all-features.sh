@@ -455,7 +455,7 @@ req POST "/api/v1/projects/$PRJ/baselines/$BL/approvals" "$ASSETS" '{}'
 expect_status 409 "proposer cannot approve their own baseline (maker-checker)"
 req POST "/api/v1/projects/$PRJ/baselines/$BL/approvals" "$ACHECK" '{}'
 expect_status 200 "checker approves baseline v1 (immutable snapshot)"
-req POST "/api/v1/projects/$PRJ/budget-lines" "$ASSETS" "{\"category\":\"Materials\",\"periodId\":\"$(date +%Y-%m)\",\"periodStart\":\"$(date +%Y-%m-01)\",\"periodEnd\":\"$(date -d "-$(date +%d) day" +%Y-%m-%t 2>/dev/null || date +%Y-%m-28)\",\"amount\":1000,\"overLimitPolicy\":\"Block\"}"
+req POST "/api/v1/projects/$PRJ/budget-lines" "$ASSETS" "{\"category\":\"Materials\",\"periodId\":\"$(date +%Y-%m)\",\"periodStart\":\"$(date +%Y-%m-01)\",\"periodEnd\":\"$(date +%Y-%m-28)\",\"amount\":1000,\"overLimitPolicy\":\"Block\"}"
 expect_status 201 "POST budget-lines (project+category+period, Q-A6)"
 req POST "/api/v1/projects/$PRJ/commitments" "$ASSETS" "{\"sourceSystemId\":\"PO-SMK-$RUN\",\"sourceVersion\":1,\"sourceType\":\"PurchaseOrder\",\"category\":\"Materials\",\"periodId\":\"$(date +%Y-%m)\",\"amount\":100}" "Idempotency-Key: $RUN-cmt"
 expect_status 201 "POST commitments (consumes the commitments column)"
