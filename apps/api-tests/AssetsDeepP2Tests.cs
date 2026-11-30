@@ -564,4 +564,67 @@ public class AssetsDeepP2Tests : IClassFixture<TestApiFactory>
         Assert.Equal(HttpStatusCode.Forbidden, reconApprove.StatusCode);
         Assert.Equal("FORBIDDEN", (await Json(reconApprove)).GetProperty("error").GetProperty("code").GetString());
     }
+
+    private static DateOnly Today => DateOnly.FromDateTime(DateTime.UtcNow);
+
+    private async Task<string> PeriodContaining(DateOnly date)
+    {
+        var list = await GetAsync("/api/v1/fiscal-periods", Checker);
+        return list.GetProperty("data").EnumerateArray()
+            .First(p => DateOnly.Parse(p.GetProperty("startDate").GetString()!) <= date
+                     && DateOnly.Parse(p.GetProperty("endDate").GetString()!) >= date)
+            .GetProperty("id").GetString()!;
+    }
+
+    // I-1 fix round 1: the settlement/capitalization APPROVAL posts Dr 1600 / Cr 1610 — it must
+    // respect the shared period lock (the RunDepreciation EnsurePeriodOpen idiom), or a closed
+    // period would swallow the posting (063). Today's period is closed TRANSIENTLY and reopened
+    // in finally so no later test inherits a locked month (FinanceDeepTests fix-round-1 pattern);
+    // the Z_ prefix sorts this test last alphabetically as belt-and-braces for the RED run.
+    [Fact]
+    public async Task Z_Approvals_Into_Closed_Period_Return_PERIOD_LOCKED()
+    {
+        var asset = await SeedAsset($"PER-{_run}", 100m);
+        var cap = await PostAsync($"/api/v1/assets/{asset}/capitalizations",
+            new { sourceProjectId = (string?)null, amount = 100m }, Writer);
+        Assert.Equal(HttpStatusCode.Created, cap.StatusCode);
+        var capEvent = (await Json(cap)).GetProperty("data").GetProperty("event").GetProperty("id").GetString()!;
+
+        var anchor = await SeedAsset($"PERA-{_run}", 100m);
+        var y = await SeedAsset($"PERY-{_run}", 30m);
+        var z = await SeedAsset($"PERZ-{_run}", 30m);
+        var settle = await PostAsync("/api/v1/asset-capitalizations", new
+        {
+            assetId = anchor,
+            allocations = new object[]
+            {
+                new { assetId = anchor, amount = 40m, residualRate = 0m },
+                new { assetId = y, amount = 30m, residualRate = 0m },
+                new { assetId = z, amount = 30m, residualRate = 0m },
+            },
+        }, Writer, $"PER-{_run}-s");
+        Assert.Equal(HttpStatusCode.Created, settle.StatusCode);
+        var settleEvent = (await Json(settle)).GetProperty("data").GetProperty("event").GetProperty("id").GetString()!;
+
+        var currentId = await PeriodContaining(Today);
+        Assert.Equal(HttpStatusCode.OK,
+            (await PostAsync($"/api/v1/fiscal-periods/{currentId}/close", new { reason = "approval-lock probe" }, Checker)).StatusCode);
+        try
+        {
+            // landed single-asset capitalization approval → PERIOD_LOCKED, nothing posts
+            var capRes = await PostAsync($"/api/v1/assets/{asset}/capitalizations/{capEvent}/approvals", new { }, Checker);
+            Assert.Equal(HttpStatusCode.Conflict, capRes.StatusCode);
+            Assert.Equal("PERIOD_LOCKED", (await Json(capRes)).GetProperty("error").GetProperty("code").GetString());
+
+            // P2 multi-asset settlement approval posts the same journal family → PERIOD_LOCKED
+            var settleRes = await PostAsync($"/api/v1/assets/{anchor}/capitalizations/{settleEvent}/approvals", new { }, Checker);
+            Assert.Equal(HttpStatusCode.Conflict, settleRes.StatusCode);
+            Assert.Equal("PERIOD_LOCKED", (await Json(settleRes)).GetProperty("error").GetProperty("code").GetString());
+        }
+        finally
+        {
+            await PostAsync($"/api/v1/fiscal-periods/{currentId}/reopen",
+                new { reason = "restore after approval-lock probe" }, Checker);
+        }
+    }
 }
