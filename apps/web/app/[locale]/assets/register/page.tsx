@@ -97,7 +97,6 @@ export default function AssetRegisterPage() {
             <Button loading={creating} disabled={creating} onClick={() => void submit()}>{a.submit}</Button>
           </div>
           {formError ? <p className="banner" role="alert">{formError}</p> : null}
-          {assets !== null && assets.length === 0 ? <p className="t-caption">{a.empty}</p> : null}
         </div>
       </section>
       <section className="card">
