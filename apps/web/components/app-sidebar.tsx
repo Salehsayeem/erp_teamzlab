@@ -92,14 +92,23 @@ export default function AppSidebar({
       ],
     },
     {
-      // ASSETS-deep (P1+P2): register, depreciation runs, books, count campaigns
-      heading: dict.nav.groups.assets,
+      // ASSETS wave sub-groups (owner ruling 2026-12-01): register&books / projects / service.
+      // Projects + service items append per UI batch; empty groups stay hidden by the render filter.
+      heading: dict.nav.groups.assetsReg,
       items: [
         { href: "assets/register", label: dict.nav.assetRegister },
         { href: "assets/depreciation", label: dict.nav.assetDepreciation },
         { href: "assets/books", label: dict.nav.assetBooks },
         { href: "assets/counts", label: dict.nav.assetCounts },
       ],
+    },
+    {
+      heading: dict.nav.groups.assetsProjects,
+      items: [],
+    },
+    {
+      heading: dict.nav.groups.assetsService,
+      items: [],
     },
     {
       heading: dict.nav.groups.people,
@@ -155,7 +164,7 @@ export default function AppSidebar({
         <Link href={`/${locale}`} className="sidebar__brand" onClick={onClose}>
           TeamZlab<span>ERP</span>
         </Link>
-        {groups.map((group) => (
+        {groups.filter((group) => group.items.length > 0).map((group) => (
           <nav key={group.heading} className="sidebar__group" aria-label={group.heading}>
             <p className="sidebar__heading">{group.heading}</p>
             {group.items.map((item) => (
