@@ -221,3 +221,12 @@ Behavior the UI must render honestly:
   endpoint smoke per CLAUDE.md flow.
 - API-without-screen debt: capitalization lines (043) + components (045) + entitlement reads — record the owner
   decision in `docs/06_Plan.md` when the batch-0 pass lands.
+
+## 6. Owner decisions — 2026-12-01 (ratified, binding for this wave)
+
+1. **Sidebar:** sub-grouped — Register & Books (batch-0 five) / Projects (P4–P5 pages) / Service (P6–P7 pages).
+2. **043 capitalization-lines + 045 components:** fold into `assets/register/[id]` — no dedicated screens.
+3. **P6 GET-gap pages** (row 14 entitlements, SLA calendars/instances in row 13): POST-outcome-only render; no GET fabrication, no API changes.
+4. **O-9 (bn VALIDATION_ERROR server text):** dict-side mapping only, deferred — server messages stay English.
+5. **R14 id-scheme:** sign-off granted for AFTER this wave (impl last per plan) — not in scope here.
+6. **Ops:** merged worktree/branch cleanup approved (`temp/read-gaps-union` unmerged — kept; `docs/r14-id-scheme-draft` kept for owner review); `docs/design/ui-direction.md` contrast sync approved; dev DB :5433 probe+apply approved; throwaway DB drops NOT approved — all erp_* DBs stay.
