@@ -36,23 +36,30 @@
 9. **Maker–checker is enforced in the UI**, not just the API.
 10. **Numbers are data.** IDs/amounts in mono, `Intl`-formatted, end-aligned.
 
-## 2. Palette (extracted from the reference — exact)
+## 2. Palette (extracted reference, WCAG-retuned 2026-11-30)
+
+> WCAG 2.2 AA retune (2026-11-30, ratios in `reports/ui-contrast-report.md`): `--primary`,
+> `--success`, `--destructive` (light) and dark `--primary`, `--primary-foreground`,
+> `--muted-foreground`, `--input`, `--destructive` were retuned from the extracted
+> reference so every token-derived text pair holds 4.5:1. This table mirrors
+> `apps/web/app/globals.css` — code is truth; sync in the same commit.
 
 | Token | Light | Dark |
 |---|---|---|
 | `--background` / `--foreground` | `#FFFFFF` / `#1C2536` | `#1C2536` / `#FFFFFF` |
-| `--card` (same as background) | `#FFFFFF` | `#1C2536` |
-| `--popover` | `#FFFFFF` | `#333F55` |
-| `--primary` (+ `--primary-foreground` #FFF) | `#5D87FF` | `#5D87FF` |
-| `--secondary` | `#49BEFF` | `#49BEFF` |
-| `--muted` / `--muted-foreground` | `#F5F5F5` / `#5A6A85` | `#2A3851` / `#7C8FAC` |
-| `--border` / `--input` | `#DFE5EF` / `#E5E7EB` | `#333F55` / `#333F55` |
+| `--card` (+ `--card-foreground`) | `#FFFFFF` / `#1C2536` | `#1C2536` / `#FFFFFF` |
+| `--popover` (+ `--popover-foreground`) | `#FFFFFF` / `#1C2536` | `#333F55` / `#FFFFFF` |
+| `--primary` (+ `--primary-foreground`) | `#3B5EDB` / `#FFFFFF` | `#8AA6FF` / `#1C2536` |
+| `--secondary` (+ `--secondary-foreground` #FFF) | `#49BEFF` | `#49BEFF` |
+| `--muted` / `--muted-foreground` | `#F5F5F5` / `#5A6A85` | `#2A3851` / `#9FB0C9` |
+| `--border` / `--input` | `#DFE5EF` / `#5A6A85` | `#333F55` / `#7C8FAC` |
 | `--ring` | `#5D87FF` | `#5D87FF` |
 | `--sidebar` / `--sidebar-foreground` | `#FFFFFF` / `#2A3547` | `#1C2536` / `#7C8FAC` |
-| `--success` | `#13DEB9` | `#13DEB9` |
+| `--success` | `#0D8068` | `#13DEB9` |
 | `--warning` | `#F6B51E` | `#F6B51E` |
-| `--destructive` | `#EF4444` | `#EF4444` |
+| `--destructive` | `#B91C1C` | `#FF8A8A` |
 | `--info` | `#8754EC` | `#8754EC` |
+| `--page` (page tone vs card) | `var(--muted)` | `color-mix(bg 72%, #000)` |
 | charts 1–5 | primary, secondary, success, warning, destructive | same |
 
 Type: **DM Sans** variable (next/font, latin subset; Bengali falls back to Noto Sans
