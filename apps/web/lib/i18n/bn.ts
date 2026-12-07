@@ -5018,7 +5018,7 @@ export const bn: Dict = {
           title: "শিরোনাম", budgetImpact: "বাজেট প্রভাব", requestedEffective: "অনুরোধকৃত কার্যকর তারিখ", rationale: "প্রত্যাখ্যানের যুক্তি",
           actions: "অ্যাকশন",
         },
-        statuses: { Pending: "অপেক্ষমাণ", Approved: "অনুমোদিত", Open: "খোলা", Released: "মুক্ত", Posted: "পোস্টেড", Reversed: "রিভার্সড", Applied: "প্রয়োগিত", Rejected: "প্রত্যাখ্যাত" },
+        statuses: { Pending: "অপেক্ষমাণ", Approved: "অনুমোদিত", Amended: "সংশোধিত", Active: "চালু", Retired: "অবসরপ্রাপ্ত", Open: "খোলা", Released: "মুক্ত", Posted: "পোস্টেড", Reversed: "রিভার্সড", Applied: "প্রয়োগিত", Rejected: "প্রত্যাখ্যাত" },
         wbs: {
           empty: "এখনো কোনো WBS গ্রুপ নেই — প্রথমটি তৈরি করুন।",
           createTitle: "WBS গ্রুপ যোগ করুন", code: "কোড (সর্বোচ্চ 40 অক্ষর)", name: "নাম", budgetAmount: "বাজেট পরিমাণ", create: "গ্রুপ তৈরি করুন",
@@ -5159,6 +5159,7 @@ export const bn: Dict = {
         adjustTitle: "টাইম এন্ট্রি সমন্বয়",
         confirmAdjust: "টাইম এন্ট্রি {id} সমন্বয় করবেন? প্রদত্ত ঘণ্টা সরাসরি সংশোধিত হয়।",
         adjustHours: "অনুমোদিত ঘণ্টা",
+        adjustEnteredHours: "প্রবিষ্ট ঘণ্টা",
         adjustDone: "এন্ট্রি {id} {hours} ঘণ্টায় সমন্বিত হয়েছে।",
         ruleApplied: "টাইম এন্ট্রি হয়েছে — রাউন্ডিং নিয়ম {rule} প্রয়োগ হয়েছে।",
         submitSheet: "জমা দিন",

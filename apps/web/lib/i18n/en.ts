@@ -5014,7 +5014,7 @@ export const en = {
           title: "Title", budgetImpact: "Budget impact", requestedEffective: "Requested effective", rationale: "Rejection rationale",
           actions: "Actions",
         },
-        statuses: { Pending: "Pending", Approved: "Approved", Open: "Open", Released: "Released", Posted: "Posted", Reversed: "Reversed", Applied: "Applied", Rejected: "Rejected" },
+        statuses: { Pending: "Pending", Approved: "Approved", Amended: "Amended", Active: "Active", Retired: "Retired", Open: "Open", Released: "Released", Posted: "Posted", Reversed: "Reversed", Applied: "Applied", Rejected: "Rejected" },
         wbs: {
           empty: "No WBS groups yet — create the first one.",
           createTitle: "Add WBS group", code: "Code (max 40 chars)", name: "Name", budgetAmount: "Budget amount", create: "Create group",
@@ -5155,6 +5155,7 @@ export const en = {
         adjustTitle: "Adjust time entry",
         confirmAdjust: "Adjust time entry {id}? The entered hours are revised in place.",
         adjustHours: "Approved hours",
+        adjustEnteredHours: "Entered hours",
         adjustDone: "Entry {id} adjusted to {hours} h.",
         ruleApplied: "Time entry logged — rounding rule {rule} applied.",
         submitSheet: "Submit",

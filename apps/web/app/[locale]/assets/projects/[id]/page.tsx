@@ -114,7 +114,7 @@ export default function ProjectDetailPage() {
 
   async function submitWbs() {
     const amount = Number(wbsForm.budgetAmount);
-    if (wbsForm.code.trim() === "" || wbsForm.code.trim().length > 40 || wbsForm.name.trim() === "" || !Number.isFinite(amount) || amount < 0) {
+    if (wbsForm.code.trim() === "" || wbsForm.code.trim().length > 40 || wbsForm.name.trim() === "" || wbsForm.budgetAmount.trim() === "" || !Number.isFinite(amount) || amount < 0) {
       setBanner({ text: `${d.actions}: ${d.wbs.code} · ${d.wbs.name} · ${d.wbs.budgetAmount}`, kind: "alert" }); return;
     }
     const done = await act(
@@ -138,7 +138,7 @@ export default function ProjectDetailPage() {
 
   async function submitBaseline() {
     const amount = Number(baselineForm.budgetAmount);
-    if (!baselineForm.effectiveDate || !Number.isFinite(amount) || amount < 0) {
+    if (!baselineForm.effectiveDate || baselineForm.budgetAmount.trim() === "" || !Number.isFinite(amount) || amount < 0) {
       setBanner({ text: `${d.actions}: ${d.baselines.effectiveDate} · ${d.baselines.budgetAmount}`, kind: "alert" }); return;
     }
     // API truth: reason becomes required once any baseline exists (400 BASELINE_REASON_REQUIRED)
@@ -167,7 +167,7 @@ export default function ProjectDetailPage() {
   async function submitBudgetLine() {
     const amount = Number(budgetForm.amount);
     if (budgetForm.category.trim() === "" || budgetForm.category.trim().length > 60 || budgetForm.periodId.trim() === ""
-      || !budgetForm.periodStart || !budgetForm.periodEnd || !Number.isFinite(amount) || amount < 0) {
+      || !budgetForm.periodStart || !budgetForm.periodEnd || budgetForm.amount.trim() === "" || !Number.isFinite(amount) || amount < 0) {
       setBanner({ text: `${d.actions}: ${d.budget.category} · ${d.budget.periodId} · ${d.budget.amount}`, kind: "alert" }); return;
     }
     const done = await act(

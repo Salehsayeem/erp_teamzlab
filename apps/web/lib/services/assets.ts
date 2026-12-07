@@ -794,8 +794,10 @@ export function reopenProject(token: string, id: string, reason: string, idempot
 export function fetchWbsGroups(token: string, id: string) {
   return apiFetch<WbsGroup[]>(`/api/v1/projects/${encodeURIComponent(id)}/wbs-groups`, { token });
 }
+// create returns the bare entity — rollup fields exist only on the list projection
+export type WbsGroupCreated = { id: string; projectId: string; code: string; name: string; budgetAmount: number; status: string; createdBy: string; createdAt: string };
 export function createWbsGroup(token: string, id: string, body: { code: string; name: string; budgetAmount: number }, idempotencyKey?: string) {
-  return apiFetch<WbsGroup>(`/api/v1/projects/${encodeURIComponent(id)}/wbs-groups`, { method: "POST", body, token, headers: idempotencyKey ? { "Idempotency-Key": idempotencyKey } : undefined });
+  return apiFetch<WbsGroupCreated>(`/api/v1/projects/${encodeURIComponent(id)}/wbs-groups`, { method: "POST", body, token, headers: idempotencyKey ? { "Idempotency-Key": idempotencyKey } : undefined });
 }
 export function reclassifyTask(token: string, id: string, groupId: string, body: { taskId: string; reason: string }, idempotencyKey?: string) {
   return apiFetch<{ taskId: string; fromGroupId: string | null; toGroupId: string }>(`/api/v1/projects/${encodeURIComponent(id)}/wbs-groups/${encodeURIComponent(groupId)}/reclassifications`, { method: "POST", body, token, headers: idempotencyKey ? { "Idempotency-Key": idempotencyKey } : undefined });

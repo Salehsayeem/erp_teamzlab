@@ -511,7 +511,7 @@ export default function ProjectTeamsPage() {
       <Modal open={adjustEntry !== null} onClose={() => setAdjustEntry(null)} title={a.adjustTitle} closeLabel={t.common.cancel} busy={busy}>
         <div className="stack">
           <p>{a.confirmAdjust.replace("{id}", adjustEntry?.id ?? "—")}</p>
-          <Input id="ptm-adj-hours" label={a.adjustHours} type="number" className="input mono" value={adjustHours}
+          <Input id="ptm-adj-hours" label={a.adjustEnteredHours} type="number" className="input mono" value={adjustHours}
             onChange={(e) => setAdjustHours(e.target.value)} />
           <div className="row-actions">
             <Button variant="secondary" onClick={() => setAdjustEntry(null)}>{t.common.cancel}</Button>
