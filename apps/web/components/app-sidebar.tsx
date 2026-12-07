@@ -100,6 +100,7 @@ export default function AppSidebar({
         { href: "assets/depreciation", label: dict.nav.assetDepreciation },
         { href: "assets/books", label: dict.nav.assetBooks },
         { href: "assets/counts", label: dict.nav.assetCounts },
+        { href: "assets/reconciliation", label: dict.nav.assetRecon },
       ],
     },
     {

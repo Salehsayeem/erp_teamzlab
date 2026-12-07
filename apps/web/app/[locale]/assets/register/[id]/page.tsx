@@ -15,6 +15,7 @@ import { hasPermission, usePermissions } from "@/hooks/usePermissions";
 import {
   Badge, Button, EmptyState, ErrorState, Input, LoadingSkeleton, Modal, Select, Table, Tabs,
 } from "@/components/uikit";
+import AssetP3Panels from "@/components/asset-p3-panels";
 
 type Phase = "loading" | "error" | "success";
 type Mode = "idle" | "capitalize" | "transfer" | "impair" | "dispose";
@@ -349,6 +350,7 @@ export default function AssetDetailPage() {
           </div>
         </div>
       </section>
+      <AssetP3Panels locale={locale} token={token} assetId={id} books={books} onBanner={(m) => setBanner(m)} onChanged={load} />
       <section className="card">
         <h2 className="t-title">{a.events}</h2>
         {detail !== null && detail.events.length === 0 ? <EmptyState title={a.noEvents} /> : (

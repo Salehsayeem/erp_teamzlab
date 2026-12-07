@@ -368,3 +368,225 @@ export function approveCountReconciliation(token: string, id: string) {
 export function fetchTimeline(token: string, assetId: string) {
   return apiFetch<AssetTimeline>(`/api/v1/assets/${encodeURIComponent(assetId)}/timeline`, { token });
 }
+
+// --- P3: register reconciliation (059), disposal handoffs (056), revaluations (053),
+// custody-as-of (051), lease (057), insurance (058) --------------------------
+
+export type RegisterReconciliation = {
+  id: string;
+  bookId: string;
+  bookCode: string | null;
+  periodId: string;
+  status: string;
+  provisional: boolean;
+  periodState: string | null;
+  registerCost: number;
+  registerAccumulated: number;
+  ledgerCost: number;
+  ledgerAccumulated: number;
+  variance: number;
+  unpostedCount: number;
+  rejectedCount: number;
+  outOfBalanceCount: number;
+  snapshotId: string;
+  preparedBy: string;
+  preparedAt: string;
+  reviewedBy: string | null;
+  reviewedAt: string | null;
+};
+
+export type ReconDrilldown = {
+  assets: { assetId: string; cost: number; accumulatedDepreciation: number }[];
+  journals: { journalId: string; memo: string; cost1600Delta: number; accum1500Delta: number }[];
+};
+
+export type ReconReport = { reconciliation: RegisterReconciliation; drilldown: ReconDrilldown | null };
+
+export function prepareRegisterReconciliation(
+  token: string,
+  body: { periodId: string; bookCode?: string },
+  idempotencyKey?: string,
+) {
+  return apiFetch<ReconReport>("/api/v1/asset-register-reconciliations", {
+    method: "POST", body, token, headers: idempotencyKey ? { "Idempotency-Key": idempotencyKey } : undefined,
+  });
+}
+export function fetchRegisterReconciliation(token: string, id: string) {
+  return apiFetch<ReconReport>(`/api/v1/asset-register-reconciliations/${encodeURIComponent(id)}`, { token });
+}
+export function signOffRegisterReconciliation(token: string, id: string) {
+  return apiFetch<RegisterReconciliation>(
+    `/api/v1/asset-register-reconciliations/${encodeURIComponent(id)}/sign-offs`,
+    { method: "POST", body: {}, token });
+}
+
+export type CustodyAsOf = {
+  assetId: string;
+  date: string;
+  custodianId: string | null;
+  locationId: string | null;
+  effectiveAt: string | null;
+  basis: string;
+  sourceEventId: string | null;
+};
+export function fetchCustodyAsOf(token: string, assetId: string, date: string) {
+  return apiFetch<CustodyAsOf>(
+    `/api/v1/assets/${encodeURIComponent(assetId)}/custody-as-of?date=${encodeURIComponent(date)}`, { token });
+}
+
+export type AssetRevaluation = {
+  id: string;
+  assetId: string;
+  bookCode: string | null;
+  adjustmentAmount: number;
+  evidenceRef: string;
+  reason: string;
+  status: string;
+  journalId: string | null;
+  proposedBy: string;
+  proposedAt: string;
+  approvedBy: string | null;
+  approvedAt: string | null;
+  reversalOfId: string | null;
+};
+
+export type RevaluationPreview = {
+  priorCarryingAmount: number;
+  adjustment: number;
+  resultingAmount: number;
+  bookCode: string;
+  journalCandidate: { accountCode: string; debit: number; credit: number }[];
+};
+
+export function fetchRevaluations(token: string, assetId: string) {
+  return apiFetch<AssetRevaluation[]>(`/api/v1/assets/${encodeURIComponent(assetId)}/revaluations`, { token });
+}
+export function proposeRevaluation(
+  token: string,
+  assetId: string,
+  body: { bookCode: string; adjustmentAmount: number; evidenceRef: string; reason: string; reversalOfRevaluationId?: string },
+  idempotencyKey?: string,
+) {
+  return apiFetch<{ revaluation: AssetRevaluation; preview: RevaluationPreview }>(
+    `/api/v1/assets/${encodeURIComponent(assetId)}/revaluations`, {
+      method: "POST", body, token, headers: idempotencyKey ? { "Idempotency-Key": idempotencyKey } : undefined,
+    });
+}
+export function approveRevaluation(token: string, assetId: string, revaluationId: string) {
+  return apiFetch<{ revaluation: AssetRevaluation; journalId: string }>(
+    `/api/v1/assets/${encodeURIComponent(assetId)}/revaluations/${encodeURIComponent(revaluationId)}/approvals`,
+    { method: "POST", body: {}, token });
+}
+
+export type AssetLease = {
+  id: string;
+  assetId: string;
+  contractRef: string;
+  lessor: string | null;
+  startDate: string;
+  endDate: string | null;
+  effectiveDate: string;
+  sourceVersion: string;
+  bookCode: string | null;
+  createdBy: string;
+  createdAt: string;
+};
+export type LeaseFacts = { assetId: string; ownershipStatus: string; leaseContractRef: string | null; leases: AssetLease[] };
+
+export function fetchLeaseFacts(token: string, assetId: string) {
+  return apiFetch<LeaseFacts>(`/api/v1/assets/${encodeURIComponent(assetId)}/lease`, { token });
+}
+export function importLease(
+  token: string,
+  body: { assetId: string; contractRef: string; lessor?: string; startDate: string; endDate?: string; effectiveDate: string; bookCode: string; sourceVersion: string },
+  idempotencyKey?: string,
+) {
+  return apiFetch<AssetLease>("/api/v1/asset-leases", {
+    method: "POST", body, token, headers: idempotencyKey ? { "Idempotency-Key": idempotencyKey } : undefined,
+  });
+}
+
+export type InsurancePolicy = {
+  id: string;
+  assetId: string;
+  policyNumber: string;
+  provider: string;
+  insuredValue: number;
+  valuationDate: string;
+  coverageScope: string | null;
+  evidenceRef: string | null;
+  effectiveFrom: string;
+  effectiveTo: string | null;
+  coverageState: string;
+  createdBy: string;
+  createdAt: string;
+};
+export type InsuranceReport = {
+  assetId: string;
+  noticeWindowDays: number;
+  measures: { insuranceValue: number; carryingValue: number };
+  policies: InsurancePolicy[];
+};
+
+export function fetchInsuranceReport(token: string, assetId: string) {
+  return apiFetch<InsuranceReport>(`/api/v1/assets/${encodeURIComponent(assetId)}/insurance`, { token });
+}
+export function addInsurancePolicy(
+  token: string,
+  body: { assetId: string; policyNumber: string; provider: string; insuredValue: number; valuationDate: string; coverageScope?: string; evidenceRef?: string; effectiveFrom: string; effectiveTo?: string },
+  idempotencyKey?: string,
+) {
+  return apiFetch<InsurancePolicy>("/api/v1/asset-insurance-policies", {
+    method: "POST", body, token, headers: idempotencyKey ? { "Idempotency-Key": idempotencyKey } : undefined,
+  });
+}
+
+export type DisposalHandoff = {
+  id: string;
+  externalTransactionId: string;
+  assetId: string;
+  disposalEventId: string;
+  proceeds: number;
+  carryingValue: number;
+  journalId: string;
+  status: string;
+  payloadHash?: string;
+  correlationId?: string | null;
+  receiptRef: string | null;
+  settlementPending: boolean;
+  createdBy: string;
+  createdAt: string;
+  replayed?: boolean;
+};
+export type HandoffException = {
+  id: string;
+  handoffId: string;
+  externalTransactionId: string | null;
+  reasonCode: string;
+  detail: string;
+  createdBy: string;
+  createdAt: string;
+};
+export type HandoffLine = { accountCode: string; accountName: string; debit: number; credit: number };
+
+export function fetchHandoffs(token: string) {
+  return apiFetch<DisposalHandoff[]>("/api/v1/asset-disposal-handoffs", { token });
+}
+export function fetchHandoffExceptions(token: string) {
+  return apiFetch<HandoffException[]>("/api/v1/asset-disposal-handoffs/exceptions", { token });
+}
+export function createDisposalHandoff(
+  token: string,
+  body: { assetId: string; disposalEventId: string; externalTransactionId: string; correlationId?: string; lines?: HandoffLine[] },
+  idempotencyKey?: string,
+) {
+  return apiFetch<{ handoff: DisposalHandoff }>("/api/v1/asset-disposal-handoffs", {
+    method: "POST", body, token, headers: idempotencyKey ? { "Idempotency-Key": idempotencyKey } : undefined,
+  });
+}
+export function linkHandoffReceipt(token: string, handoffId: string, receiptRef: string, idempotencyKey?: string) {
+  return apiFetch<DisposalHandoff>(
+    `/api/v1/asset-disposal-handoffs/${encodeURIComponent(handoffId)}/receipts`, {
+      method: "POST", body: { receiptRef }, token, headers: idempotencyKey ? { "Idempotency-Key": idempotencyKey } : undefined,
+    });
+}
