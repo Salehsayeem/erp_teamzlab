@@ -105,7 +105,10 @@ export default function AppSidebar({
     },
     {
       heading: dict.nav.groups.assetsProjects,
-      items: [],
+      items: [
+        { href: "assets/projects", label: dict.nav.assetProjects },
+        { href: "assets/projects/teams", label: dict.nav.assetProjectTeams },
+      ],
     },
     {
       heading: dict.nav.groups.assetsService,

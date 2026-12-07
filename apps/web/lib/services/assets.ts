@@ -590,3 +590,308 @@ export function linkHandoffReceipt(token: string, handoffId: string, receiptRef:
       method: "POST", body: { receiptRef }, token, headers: idempotencyKey ? { "Idempotency-Key": idempotencyKey } : undefined,
     });
 }
+
+// --- P4: projects lifecycle (001/002ext/019ext), cost control (003ext/005-014),
+// time + timesheets (008/009 Q-A4 seam) ---------------------------------------
+
+export type Project = {
+  id: string;
+  name: string;
+  status: string;
+  budget: number;
+  managerId: string;
+  currency: string;
+  customerId: string | null;
+  createdBy: string;
+  createdAt: string;
+  closedBy: string | null;
+  closedAt: string | null;
+  reopenedBy: string | null;
+  reopenedAt: string | null;
+  reopenReason: string | null;
+  closureWaiverReason: string | null;
+  closureWaiverBy: string | null;
+  closureWaiverExpiresAt: string | null;
+};
+export type ProjectTask = { id: string; projectId: string; name: string; status: string; hoursEstimate: number; hoursActual: number };
+export type ProjectWaiver = { projectId: string; reason: string; grantedBy: string; grantedAt: string | null; expiresAt: string };
+export type WbsGroup = {
+  id: string;
+  projectId: string;
+  code: string;
+  name: string;
+  budgetAmount: number;
+  status: string;
+  rollupHoursEstimate: number;
+  rollupHoursActual: number;
+  tasks: ProjectTask[];
+};
+export type Baseline = {
+  id: string;
+  projectId: string;
+  version: number;
+  effectiveDate: string;
+  budgetAmount: number;
+  finishDate: string | null;
+  scopeNote: string | null;
+  status: string;
+  proposedBy: string;
+  proposedAt: string;
+  approvedBy: string | null;
+  approvedAt: string | null;
+};
+export type BaselineVariance = {
+  basis: string;
+  id?: string;
+  version?: number;
+  snapshot?: { effectiveDate: string; budgetAmount: number; finishDate: string | null; scopeNote: string | null };
+  current?: { budgetAmount: number };
+  variance?: { budget: number };
+};
+export type BudgetLine = {
+  id: string;
+  projectId: string;
+  category: string;
+  periodId: string;
+  periodStart: string;
+  periodEnd: string;
+  currency: string;
+  amount: number;
+  consumedActuals: number;
+  consumedCommitments: number;
+  overLimitPolicy: string;
+  available?: number;
+};
+export type Assignment = {
+  id: string;
+  projectId: string;
+  workerId: string | null;
+  roleDemand: string | null;
+  capacityPercent: number;
+  fromDate: string;
+  toDate: string;
+  unfilled?: boolean;
+  overCapacity?: boolean;
+};
+export type Expense = {
+  id: string;
+  projectId: string;
+  category: string;
+  expenseDate: string;
+  originalAmount: number;
+  currency: string;
+  functionalAmount: number;
+  functionalCurrency: string;
+  fxRateRef: string | null;
+  fxRateDate: string | null;
+  reimbursable: boolean;
+  billable: boolean;
+  attachmentRef: string | null;
+  waiverReason: string | null;
+  waivedBy: string | null;
+  waivedAt: string | null;
+};
+export type Commitment = {
+  id: string;
+  projectId: string;
+  sourceSystemId: string;
+  sourceVersion: number;
+  sourceType: string;
+  category: string;
+  periodId: string;
+  openAmount: number;
+  priorAmount: number;
+  priorVersion: number;
+  status: string;
+};
+export type Warned<T> = T | { item: T; warning: string };
+export function unwrapWarned<T>(res: T | { item: T; warning: string }): { item: T; warning: string | null } {
+  return res !== null && typeof res === "object" && "item" in res
+    ? { item: (res as { item: T }).item, warning: (res as { warning: string }).warning }
+    : { item: res as T, warning: null };
+}
+export type Actual = {
+  id: string;
+  projectId: string;
+  sourceKey: string;
+  category: string;
+  periodId: string;
+  accountingDate: string;
+  amount: number;
+  reversalOfId: string | null;
+  status: string;
+};
+export type ChangeRequest = {
+  id: string;
+  projectId: string;
+  title: string;
+  scopeImpact: string | null;
+  budgetImpact: number | null;
+  requestedEffectiveDate: string | null;
+  effectiveDate: string | null;
+  status: string;
+  rejectionRationale: string | null;
+  proposedBy: string;
+  proposedAt: string;
+  approvedBy: string | null;
+  approvedAt: string | null;
+};
+export type TimeEntry = {
+  id: string;
+  projectId: string;
+  taskId: string | null;
+  workerId: string;
+  workDate: string;
+  enteredHours: number;
+  approvedHours: number | null;
+  appliedRule?: string;
+  timesheetId?: string | null;
+  billable?: boolean;
+};
+export type Timesheet = {
+  id: string;
+  projectId: string;
+  workerId: string;
+  periodStart: string;
+  periodEnd: string;
+  status: string;
+  submittedBy: string | null;
+  submittedAt: string | null;
+  approvedBy: string | null;
+  approvedAt: string | null;
+  returnedBy: string | null;
+  returnedAt: string | null;
+  returnReason: string | null;
+};
+
+export function fetchProjects(token: string, status?: string) {
+  return apiFetch<Project[]>(`/api/v1/projects${status ? `?status=${encodeURIComponent(status)}` : ""}`, { token });
+}
+export function createProject(token: string, body: { name: string; budget: number; managerId: string; customerId?: string }, idempotencyKey?: string) {
+  return apiFetch<Project>("/api/v1/projects", { method: "POST", body, token, headers: idempotencyKey ? { "Idempotency-Key": idempotencyKey } : undefined });
+}
+export function addProjectTask(token: string, id: string, body: { name: string; hoursEstimate: number }, idempotencyKey?: string) {
+  return apiFetch<ProjectTask>(`/api/v1/projects/${encodeURIComponent(id)}/tasks`, { method: "POST", body, token, headers: idempotencyKey ? { "Idempotency-Key": idempotencyKey } : undefined });
+}
+export function completeProjectTask(token: string, id: string, taskId: string, hoursActual: number) {
+  return apiFetch<ProjectTask>(`/api/v1/projects/${encodeURIComponent(id)}/tasks/${encodeURIComponent(taskId)}/completion`, { method: "POST", body: { hoursActual }, token });
+}
+export function transitionProject(token: string, id: string, to: string) {
+  return apiFetch<Project>(`/api/v1/projects/${encodeURIComponent(id)}/status`, { method: "POST", body: { to }, token });
+}
+export function closeProject(token: string, id: string) {
+  return apiFetch<Project>(`/api/v1/projects/${encodeURIComponent(id)}/closure`, { method: "POST", body: {}, token });
+}
+export function fetchProjectWaiver(token: string, id: string) {
+  return apiFetch<ProjectWaiver | null>(`/api/v1/projects/${encodeURIComponent(id)}/closure-waivers`, { token });
+}
+export function grantProjectWaiver(token: string, id: string, body: { reason: string; expiresAt: string }, idempotencyKey?: string) {
+  return apiFetch<ProjectWaiver>(`/api/v1/projects/${encodeURIComponent(id)}/closure-waivers`, { method: "POST", body, token, headers: idempotencyKey ? { "Idempotency-Key": idempotencyKey } : undefined });
+}
+export function reopenProject(token: string, id: string, reason: string, idempotencyKey?: string) {
+  return apiFetch<Project>(`/api/v1/projects/${encodeURIComponent(id)}/reopen`, { method: "POST", body: { reason }, token, headers: idempotencyKey ? { "Idempotency-Key": idempotencyKey } : undefined });
+}
+export function fetchWbsGroups(token: string, id: string) {
+  return apiFetch<WbsGroup[]>(`/api/v1/projects/${encodeURIComponent(id)}/wbs-groups`, { token });
+}
+export function createWbsGroup(token: string, id: string, body: { code: string; name: string; budgetAmount: number }, idempotencyKey?: string) {
+  return apiFetch<WbsGroup>(`/api/v1/projects/${encodeURIComponent(id)}/wbs-groups`, { method: "POST", body, token, headers: idempotencyKey ? { "Idempotency-Key": idempotencyKey } : undefined });
+}
+export function reclassifyTask(token: string, id: string, groupId: string, body: { taskId: string; reason: string }, idempotencyKey?: string) {
+  return apiFetch<{ taskId: string; fromGroupId: string | null; toGroupId: string }>(`/api/v1/projects/${encodeURIComponent(id)}/wbs-groups/${encodeURIComponent(groupId)}/reclassifications`, { method: "POST", body, token, headers: idempotencyKey ? { "Idempotency-Key": idempotencyKey } : undefined });
+}
+export function fetchBaselines(token: string, id: string) {
+  return apiFetch<Baseline[]>(`/api/v1/projects/${encodeURIComponent(id)}/baselines`, { token });
+}
+export function fetchBaselineVariance(token: string, id: string) {
+  return apiFetch<BaselineVariance>(`/api/v1/projects/${encodeURIComponent(id)}/baselines/variance`, { token });
+}
+export function createBaseline(token: string, id: string, body: { effectiveDate: string; budgetAmount: number; finishDate?: string; scopeNote?: string; reason?: string }, idempotencyKey?: string) {
+  return apiFetch<Baseline>(`/api/v1/projects/${encodeURIComponent(id)}/baselines`, { method: "POST", body, token, headers: idempotencyKey ? { "Idempotency-Key": idempotencyKey } : undefined });
+}
+export function approveBaseline(token: string, id: string, baselineId: string) {
+  return apiFetch<Baseline>(`/api/v1/projects/${encodeURIComponent(id)}/baselines/${encodeURIComponent(baselineId)}/approvals`, { method: "POST", body: {}, token });
+}
+export function fetchBudgetLines(token: string, id: string) {
+  return apiFetch<BudgetLine[]>(`/api/v1/projects/${encodeURIComponent(id)}/budget-lines`, { token });
+}
+export function createBudgetLine(token: string, id: string, body: { category: string; periodId: string; periodStart: string; periodEnd: string; amount: number; overLimitPolicy: string }, idempotencyKey?: string) {
+  return apiFetch<BudgetLine>(`/api/v1/projects/${encodeURIComponent(id)}/budget-lines`, { method: "POST", body, token, headers: idempotencyKey ? { "Idempotency-Key": idempotencyKey } : undefined });
+}
+export function fetchAssignments(token: string, id: string) {
+  return apiFetch<Assignment[]>(`/api/v1/projects/${encodeURIComponent(id)}/assignments`, { token });
+}
+export function createAssignment(token: string, id: string, body: { workerId?: string; roleDemand?: string; capacityPercent: number; fromDate: string; toDate: string }, idempotencyKey?: string) {
+  return apiFetch<Assignment>(`/api/v1/projects/${encodeURIComponent(id)}/assignments`, { method: "POST", body, token, headers: idempotencyKey ? { "Idempotency-Key": idempotencyKey } : undefined });
+}
+export function fetchExpenses(token: string, id: string) {
+  return apiFetch<Expense[]>(`/api/v1/projects/${encodeURIComponent(id)}/expenses`, { token });
+}
+export function createExpense(token: string, id: string, body: { category: string; expenseDate: string; amount: number; currency: string; taskId?: string; reimbursable?: boolean; billable?: boolean; attachmentRef?: string; waiverReason?: string }, idempotencyKey?: string) {
+  return apiFetch<Expense>(`/api/v1/projects/${encodeURIComponent(id)}/expenses`, { method: "POST", body, token, headers: idempotencyKey ? { "Idempotency-Key": idempotencyKey } : undefined });
+}
+
+export function fetchCommitments(token: string, id: string) {
+  return apiFetch<Commitment[]>(`/api/v1/projects/${encodeURIComponent(id)}/commitments`, { token });
+}
+export function createCommitment(token: string, id: string, body: { sourceSystemId: string; sourceVersion: number; sourceType: string; category: string; periodId: string; amount: number }, idempotencyKey?: string) {
+  return apiFetch<Warned<Commitment>>(`/api/v1/projects/${encodeURIComponent(id)}/commitments`, { method: "POST", body, token, headers: idempotencyKey ? { "Idempotency-Key": idempotencyKey } : undefined });
+}
+export function amendCommitment(token: string, id: string, commitmentId: string, body: { newVersion: number; amount: number; reason: string }, idempotencyKey?: string) {
+  return apiFetch<Commitment>(`/api/v1/projects/${encodeURIComponent(id)}/commitments/${encodeURIComponent(commitmentId)}/amendments`, { method: "POST", body, token, headers: idempotencyKey ? { "Idempotency-Key": idempotencyKey } : undefined });
+}
+export function releaseCommitment(token: string, id: string, commitmentId: string, body: { amount: number; reason: string }, idempotencyKey?: string) {
+  return apiFetch<Commitment>(`/api/v1/projects/${encodeURIComponent(id)}/commitments/${encodeURIComponent(commitmentId)}/releases`, { method: "POST", body, token, headers: idempotencyKey ? { "Idempotency-Key": idempotencyKey } : undefined });
+}
+export function approveCommitment(token: string, id: string, commitmentId: string) {
+  return apiFetch<Commitment>(`/api/v1/projects/${encodeURIComponent(id)}/commitments/${encodeURIComponent(commitmentId)}/approvals`, { method: "POST", body: {}, token });
+}
+export function fetchActuals(token: string, id: string) {
+  return apiFetch<Actual[]>(`/api/v1/projects/${encodeURIComponent(id)}/actuals`, { token });
+}
+export function createActual(token: string, id: string, body: { sourceKey: string; category: string; periodId: string; accountingDate: string; amount: number }, idempotencyKey?: string) {
+  return apiFetch<Warned<Actual>>(`/api/v1/projects/${encodeURIComponent(id)}/actuals`, { method: "POST", body, token, headers: idempotencyKey ? { "Idempotency-Key": idempotencyKey } : undefined });
+}
+export function reverseActual(token: string, id: string, actualId: string, reason: string, idempotencyKey?: string) {
+  return apiFetch<Actual>(`/api/v1/projects/${encodeURIComponent(id)}/actuals/${encodeURIComponent(actualId)}/reversals`, { method: "POST", body: { reason }, token, headers: idempotencyKey ? { "Idempotency-Key": idempotencyKey } : undefined });
+}
+export function approveActual(token: string, id: string, actualId: string) {
+  return apiFetch<Actual>(`/api/v1/projects/${encodeURIComponent(id)}/actuals/${encodeURIComponent(actualId)}/approvals`, { method: "POST", body: {}, token });
+}
+export function fetchChangeRequests(token: string, id: string) {
+  return apiFetch<ChangeRequest[]>(`/api/v1/projects/${encodeURIComponent(id)}/change-requests`, { token });
+}
+
+export function createChangeRequest(token: string, id: string, body: { title: string; scopeImpact?: string; budgetImpact?: number; requestedEffectiveDate?: string }, idempotencyKey?: string) {
+  return apiFetch<ChangeRequest>(`/api/v1/projects/${encodeURIComponent(id)}/change-requests`, { method: "POST", body, token, headers: idempotencyKey ? { "Idempotency-Key": idempotencyKey } : undefined });
+}
+export function approveChangeRequest(token: string, id: string, crId: string) {
+  return apiFetch<{ id: string; title: string; status: string; effectiveDate: string | null; approvedBy: string; approvedAt: string; appliedBudgetImpact: number; projectBudget: number }>(`/api/v1/projects/${encodeURIComponent(id)}/change-requests/${encodeURIComponent(crId)}/approvals`, { method: "POST", body: {}, token });
+}
+export function rejectChangeRequest(token: string, id: string, crId: string, rationale: string, idempotencyKey?: string) {
+  return apiFetch<ChangeRequest>(`/api/v1/projects/${encodeURIComponent(id)}/change-requests/${encodeURIComponent(crId)}/rejections`, { method: "POST", body: { rationale }, token, headers: idempotencyKey ? { "Idempotency-Key": idempotencyKey } : undefined });
+}
+export function fetchTimeEntries(token: string, id: string) {
+  return apiFetch<TimeEntry[]>(`/api/v1/projects/${encodeURIComponent(id)}/time-entries`, { token });
+}
+export function createTimeEntry(token: string, id: string, body: { workerId: string; workDate: string; hours: number; taskId?: string; billable?: boolean }, idempotencyKey?: string) {
+  return apiFetch<TimeEntry>(`/api/v1/projects/${encodeURIComponent(id)}/time-entries`, { method: "POST", body, token, headers: idempotencyKey ? { "Idempotency-Key": idempotencyKey } : undefined });
+}
+export function adjustTimeEntry(token: string, id: string, entryId: string, hours: number, idempotencyKey?: string) {
+  return apiFetch<TimeEntry>(`/api/v1/projects/${encodeURIComponent(id)}/time-entries/${encodeURIComponent(entryId)}/adjustments`, { method: "POST", body: { hours }, token, headers: idempotencyKey ? { "Idempotency-Key": idempotencyKey } : undefined });
+}
+export function fetchTimesheets(token: string, id: string) {
+  return apiFetch<Timesheet[]>(`/api/v1/projects/${encodeURIComponent(id)}/timesheets`, { token });
+}
+export function createTimesheet(token: string, id: string, body: { workerId: string; periodStart: string; periodEnd: string }, idempotencyKey?: string) {
+  return apiFetch<Timesheet>(`/api/v1/projects/${encodeURIComponent(id)}/timesheets`, { method: "POST", body, token, headers: idempotencyKey ? { "Idempotency-Key": idempotencyKey } : undefined });
+}
+export function submitTimesheet(token: string, id: string, timesheetId: string, entryIds: string[], idempotencyKey?: string) {
+  return apiFetch<{ id: string; status: string; submittedBy: string; lineIds: string[] }>(`/api/v1/projects/${encodeURIComponent(id)}/timesheets/${encodeURIComponent(timesheetId)}/submissions`, { method: "POST", body: { entryIds }, token, headers: idempotencyKey ? { "Idempotency-Key": idempotencyKey } : undefined });
+}
+export function approveTimesheet(token: string, id: string, timesheetId: string, adjustments: { entryId: string; approvedHours: number }[] | null) {
+  return apiFetch<{ id: string; status: string; approvedBy: string; approvedAt: string; lines: { entryId: string; enteredHours: number; approvedHours: number }[] }>(`/api/v1/projects/${encodeURIComponent(id)}/timesheets/${encodeURIComponent(timesheetId)}/approvals`, { method: "POST", body: { adjustments }, token });
+}
+export function returnTimesheet(token: string, id: string, timesheetId: string, reason: string, idempotencyKey?: string) {
+  return apiFetch<Timesheet>(`/api/v1/projects/${encodeURIComponent(id)}/timesheets/${encodeURIComponent(timesheetId)}/returns`, { method: "POST", body: { reason }, token, headers: idempotencyKey ? { "Idempotency-Key": idempotencyKey } : undefined });
+}
