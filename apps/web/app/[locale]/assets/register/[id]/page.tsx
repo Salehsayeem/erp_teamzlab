@@ -327,7 +327,7 @@ export default function AssetDetailPage() {
             {(lras ?? []).filter((r) => r.status === "Pending").map((r) => (
               <li key={r.id}>
                 <span className="mono">{r.id}</span> · {fmtDay(r.effectiveFrom, locale)} · {r.newUsefulLifeMonths}m · {r.reason}{" "}
-                <Button small onClick={() => setPendingApprove(r)}>{a.approve}</Button>
+                {canApprove === true ? <Button small onClick={() => setPendingApprove(r)}>{a.approve}</Button> : null}
               </li>
             ))}
           </ul>
@@ -359,7 +359,7 @@ export default function AssetDetailPage() {
               <li key={e.id}>
                 <span className="mono">{fmtDay(e.at, locale)}</span> · {(a.eventTypes as Record<string, string>)[e.eventType] ?? e.eventType} · <span className="mono">{fmtMoney(e.amount, locale, "BDT")}</span> · {(t.common.status as Record<string, string>)[e.state] ?? e.state}
                 {e.journalId ? ` · ${a.journal}: ${e.journalId}` : ""}
-                {e.state === "Pending" && (PENDING_APPROVABLE as readonly string[]).includes(e.eventType) ? (
+                {e.state === "Pending" && canApprove === true && (PENDING_APPROVABLE as readonly string[]).includes(e.eventType) ? (
                   <>
                     {" "}
                     <Button small disabled={canApprove === null} onClick={() => setPendingEvent(e)}>{a.approve}</Button>

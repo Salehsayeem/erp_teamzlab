@@ -46,7 +46,6 @@ export default function AssetReconciliationPage() {
   const [handoffForm, setHandoffForm] = useState({ assetId: "", disposalEventId: "", externalTransactionId: "", correlationId: "" });
   const [receiptHandoff, setReceiptHandoff] = useState<DisposalHandoff | null>(null);
   const [receiptRef, setReceiptRef] = useState("");
-  const [replayFlag, setReplayFlag] = useState(false);
 
   const load = useCallback(async () => {
     if (!token) return;
@@ -117,7 +116,6 @@ export default function AssetReconciliationPage() {
   async function submitHandoff() {
     if (!token) return;
     setBanner(null);
-    setReplayFlag(false);
     const f = handoffForm;
     if (!f.assetId.trim() || !f.disposalEventId.trim() || !f.externalTransactionId.trim()) {
       setBanner(`${a.actionFailed}: ${a.handoffFields.assetId} · ${a.handoffFields.disposalEventId} · ${a.handoffFields.externalTransactionId}`);
@@ -132,8 +130,7 @@ export default function AssetReconciliationPage() {
     }, `ADH-${crypto.randomUUID()}`);
     setBusy(false);
     if (!res.ok) { fail(res); return; }
-    if (res.data.handoff.replayed) setReplayFlag(true);
-    setBanner(a.handoffCreated.replace("{id}", res.data.handoff.id).replace("{status}", (a.handoffStatus as Record<string, string>)[res.data.handoff.status] ?? res.data.handoff.status));
+    setBanner(res.data.handoff.replayed ? a.replayFlag : a.handoffCreated.replace("{id}", res.data.handoff.id).replace("{status}", (a.handoffStatus as Record<string, string>)[res.data.handoff.status] ?? res.data.handoff.status));
     setHandoffForm({ assetId: "", disposalEventId: "", externalTransactionId: "", correlationId: "" });
     await load();
   }
@@ -164,7 +161,6 @@ export default function AssetReconciliationPage() {
         <p className="t-caption">{a.subtitle}</p>
       </div>
       {banner ? <p className="banner" role="alert">{banner}</p> : null}
-      {replayFlag && banner === null ? <p className="banner" role="status">{a.replayFlag}</p> : null}
 
       <section className="card">
         <h2 className="t-title">{a.prepareTitle}</h2>

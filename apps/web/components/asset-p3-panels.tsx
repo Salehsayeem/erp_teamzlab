@@ -40,7 +40,7 @@ export default function AssetP3Panels({ locale, token, assetId, books, onBanner,
   const [revalReason, setRevalReason] = useState("");
   const [revalTarget, setRevalTarget] = useState<AssetRevaluation | null>(null);
   const [pendingRevalApprove, setPendingRevalApprove] = useState<AssetRevaluation | null>(null);
-  const [custodyDate, setCustodyDate] = useState(new Date().toISOString().slice(0, 10));
+  const [custodyDate, setCustodyDate] = useState(new Date().toLocaleDateString("en-CA"));
   const [custody, setCustody] = useState<CustodyAsOf | null>(null);
   const [leaseForm, setLeaseForm] = useState({ contractRef: "", lessor: "", startDate: "", endDate: "", effectiveDate: "", bookCode: "", sourceVersion: "" });
   const [policyForm, setPolicyForm] = useState({ policyNumber: "", provider: "", insuredValue: "", valuationDate: "", coverageScope: "", evidenceRef: "", effectiveFrom: "", effectiveTo: "" });
@@ -188,7 +188,9 @@ export default function AssetP3Panels({ locale, token, assetId, books, onBanner,
               { key: "journalId", label: a.journal, mono: true, render: (r) => r.journalId || "—" },
               { key: "reason", label: a.reason, render: (r) => r.reason },
               { key: "actions", label: a.actions, render: (r) => r.status === "Pending" ? (
-                <Button small disabled={canApprove === null} onClick={() => setPendingRevalApprove(r)}>{a.approve}</Button>
+                canApprove === true ? (
+                  <Button small onClick={() => setPendingRevalApprove(r)}>{a.approve}</Button>
+                ) : null
               ) : (r.status === "Approved" && r.reversalOfId === null && !(revals ?? []).some((x) => x.reversalOfId === r.id)) ? (
                 <Button small variant="secondary" onClick={() => openReversal(r)}>{a.reverse}</Button>
               ) : null },
